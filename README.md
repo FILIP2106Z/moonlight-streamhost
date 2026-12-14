@@ -46,11 +46,27 @@ sudo bash bootstrap.sh                     # pełny setup (z OpenCode)
 sudo bash bootstrap.sh --with-xonotic      # + darmowa gra testowa (Xonotic)
 sudo bash bootstrap.sh --no-opencode       # bez agenta AI
 sudo bash bootstrap.sh --skip-driver       # nie ruszaj sterownika GPU
+sudo bash bootstrap.sh --with-benchmarks   # + GravityMark (Vulkan RT, ~190 MB)
 sudo TS_AUTHKEY=tskey-auth-... bash bootstrap.sh   # Tailscale bez przeglądarki
 ```
 
 Po instalacji OpenCode wymaga jednorazowego logowania: `opencode auth login`
 (albo zmienne `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`). Uruchomienie: `opencode` w katalogu projektu.
+
+## Benchmarki (opcjonalnie)
+
+`--with-benchmarks` instaluje [GravityMark](https://gravitymark.tellusim.com/) 1.89 — natywny
+Linux/Vulkan benchmark z ray tracingiem — i dodaje trzy wpisy w Moonlight:
+
+| Wpis | Co robi |
+|---|---|
+| `GravityMark RT (Vulkan)` | pełnoekranowy RT, FPS/info/sensory na ekranie |
+| `GravityMark RT 4K (okno 3840x2160)` | rendering 4K w oknie (tryb 4K przez xrandr nie działa bez EDID) |
+| `GravityMark Benchmark RT (auto)` | 1 przebieg, sam się zamyka, score w logu i `/tmp/gm_times.csv` |
+
+Wyniki na RTX A4000 (tej maszynie): **1080p RT 25 732 pkt / 154 FPS**, **4K RT 14 298 pkt / 86 FPS**,
+raster 1080p 177 FPS. Karta dobija do **140 W (power limit)** — czyli do maksimum.
+Szczegóły: [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md).
 
 ## Wymagania
 

@@ -11,6 +11,7 @@
 #    sudo TS_AUTHKEY=tskey-auth-xxx bash bootstrap-streamhost.sh   # bez przeglądarki
 #    sudo bash bootstrap-streamhost.sh --skip-driver       # gdy driver już jest
 #    sudo bash bootstrap-streamhost.sh --no-opencode       # bez agenta OpenCode
+#    sudo bash bootstrap-streamhost.sh --with-benchmarks   # + GravityMark (Vulkan RT)
 #
 #  Idempotentny: można uruchamiać wielokrotnie, nie psuje istniejącej konfiguracji.
 #  Wymaga roota. Nie rusza firewalla/rountingu (żadnego exit-node — AUP).
@@ -23,12 +24,14 @@ STATE_DIR="/var/lib/streamhost"
 LOG="/var/log/streamhost-bootstrap.log"
 WITH_XONOTIC=0
 WITH_OPENCODE=1
+WITH_BENCH=0
 SKIP_DRIVER=0
 
 for a in "$@"; do
   case "$a" in
     --with-xonotic) WITH_XONOTIC=1 ;;
     --no-opencode)  WITH_OPENCODE=0 ;;
+    --with-benchmarks) WITH_BENCH=1 ;;
     --skip-driver)  SKIP_DRIVER=1 ;;
     -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     *) echo "Nieznany argument: $a"; exit 1 ;;
@@ -81,6 +84,29 @@ echo "wybrany backend GPU: $GPU_VENDOR"
 # -----------------------------------------------------------------------------
 log "2/10 Pakiety systemowe"
 # -----------------------------------------------------------------------------
+add_gm_apps() {
+  # dopisuje wpisy GravityMark do apps.json (idempotentnie)
+  [ -d /opt/gravitymark ] || return 0
+  python3 - <<'PYJSON'
+import json
+p='/root/.config/sunshine/apps.json'
+try:
+    d=json.load(open(p))
+except Exception:
+    raise SystemExit(0)
+names={a.get('name') for a in d.get('apps',[])}
+gm=[
+ {"name":"GravityMark RT (Vulkan)","cmd":"cd /opt/gravitymark && ./run_fullscreen_vk_rt.sh -fullscreen 1 -fps 1 -info 1 -sensors 1","image-path":"desktop.png"},
+ {"name":"GravityMark RT 4K (okno 3840x2160)","cmd":"cd /opt/gravitymark && ./run_windowed_vk_rt.sh -width 3840 -height 2160 -fps 1 -info 1 -sensors 1","image-path":"desktop.png"},
+ {"name":"GravityMark Benchmark RT (auto)","cmd":"cd /opt/gravitymark && ./run_fullscreen_vk_rt.sh -width 1920 -height 1080 -fps 1 -info 1 -sensors 1 -benchmark 1 -close 1 -count 1 -times /tmp/gm_times.csv","image-path":"desktop.png"},
+]
+for a in gm:
+    if a['name'] not in names:
+        d.setdefault('apps',[]).append(a)
+json.dump(d,open(p,'w'),indent=2)
+PYJSON
+}
+
 pkg_install() {
   case "$FAMILY" in
     apt)    DEBIAN_FRONTEND=noninteractive apt-get update -qq &&
@@ -382,6 +408,8 @@ EOF
 # aplikacje dostępne w Moonlight
 CONNECTOR="$(DISPLAY=:0 xrandr 2>/dev/null | awk '/ connected/{print $1; exit}')"
 CONNECTOR="${CONNECTOR:-DP-0}"
+# apps.json tworzymy tylko raz — kolejne uruchomienia nie nadpisują Twoich wpisów
+if [ ! -f /root/.config/sunshine/apps.json ]; then
 cat > /root/.config/sunshine/apps.json <<EOF
 {
   "env": { "PATH": "\$(PATH):\$(HOME)/.local/bin" },
@@ -396,6 +424,8 @@ cat > /root/.config/sunshine/apps.json <<EOF
   ]
 }
 EOF
+fi
+add_gm_apps   # dopisz GravityMark, jeśli jest zainstalowany
 
 cat > /etc/systemd/system/sunshine.service <<EOF
 [Unit]
@@ -438,7 +468,7 @@ fi
 ls -l /dev/uinput
 
 # -----------------------------------------------------------------------------
-log "8/11 OpenCode (agent AI w terminalu, opcjonalny)"
+log "8/11 Narzędzia: OpenCode (agent AI) + opcjonalnie GravityMark (RT)"
 # -----------------------------------------------------------------------------
 if [ "$WITH_OPENCODE" -eq 1 ]; then
   OC_BIN=/root/.opencode/bin/opencode
@@ -457,6 +487,23 @@ EOP
   echo "Logowanie: 'opencode auth login' (albo zmienne ANTHROPIC_API_KEY / OPENAI_API_KEY)"
 else
   echo "pomijam OpenCode (--no-opencode)"
+fi
+
+# opcjonalny benchmark z ray tracingiem (Vulkan RT, natywny Linux)
+if [ "$WITH_BENCH" -eq 1 ] && [ ! -x /opt/gravitymark/bin/GravityMark.x64 ]; then
+  echo "pobieram GravityMark (~190 MB, licencja darmowa do użytku prywatnego)"
+  if curl -sSL --max-time 900 -o /tmp/gravitymark.run https://tellusim.com/download/GravityMark_1.89.run; then
+    mkdir -p /opt/gravitymark
+    # instalator pyta o EULA; bez 'y' na stdin zapętla się w nieskończoność
+    printf 'y\ny\n' | sh /tmp/gravitymark.run --target /opt/gravitymark --nox11 --noexec \
+      > /tmp/gravitymark-install.log 2>&1 || warn "instalacja GravityMark nie powiodła się"
+    rm -f /tmp/gravitymark.run
+    chmod +x /opt/gravitymark/run_*.sh /opt/gravitymark/bin/* 2>/dev/null || true
+    add_gm_apps
+    echo "GravityMark: $(du -sh /opt/gravitymark 2>/dev/null | cut -f1) w /opt/gravitymark"
+  else
+    warn "nie udało się pobrać GravityMark — pomijam"
+  fi
 fi
 
 # -----------------------------------------------------------------------------

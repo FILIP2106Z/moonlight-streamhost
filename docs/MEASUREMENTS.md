@@ -83,6 +83,39 @@ po zwolnieniu: 45 MiB
 
 Pełne 16 GB dostępne, alokacja/zwolnienie bez błędów.
 
+## Benchmark z ray tracingiem (GravityMark 1.89, Vulkan RT)
+
+Test: 200 000 asteroid, temporal AA, Vulkan ray tracing na rdzeniach RT (Ampere GA104).
+Próbkowanie `nvidia-smi` co 1 s w trakcie każdego przebiegu.
+
+| Test | Score | FPS | GPU util | Moc | SM clock | Temp | VRAM |
+|---|---|---|---|---|---|---|---|
+| **1080p RT** (1920×1080) | **25 732** | **154.1** | 100 % | 140 W | 1830 MHz | 73 °C | 2720 MiB |
+| **4K RT** (3840×2160, okno) | **14 298** | **85.6** | 100 % | 140 W | 1875 MHz | 82 °C | 3451 MiB |
+| 1080p raster (bez RT) | 29 566 | 177.0 | 99 % | 140 W | – | 82 °C | – |
+
+Wnioski:
+
+- Karta jest **limitowana mocą (140 W TDP)**, nie temperaturą — to znaczy, że jest wyciśnięta do końca;
+  dalsze „podkręcanie” nie da FPS-ów, bo i tak dobija do power limitu.
+- Koszt ray tracingu przy 1080p: 154.1 vs 177.0 FPS = **-13 %** (rdzenie RT 2. generacji radzą sobie z 200k asteroid).
+- 4K RT: 85.6 FPS na A4000 — czyli 4K/60 w grach z RT jest w zasięgu, o ile gra nie jest cięższa od GravityMarka.
+- VRAM rośnie z 2.7 GB (1080p) do 3.5 GB (4K) — 16 GB daje duży zapas.
+
+Odtworzenie:
+
+```bash
+sudo ./scripts/install-gravitymark.sh          # ~190 MB, EULA (darmowe do użytku prywatnego)
+# albo: sudo bash bootstrap.sh --with-benchmarks
+cd /opt/gravitymark
+./run_fullscreen_vk_rt.sh -width 1920 -height 1080 -benchmark 1 -close 1 -count 1   # 1080p RT
+./run_windowed_vk_rt.sh   -width 3840 -height 2160 -benchmark 1 -close 1 -count 1   # 4K RT
+./run_fullscreen_vk.sh    -width 1920 -height 1080 -benchmark 1 -close 1 -count 1   # raster
+```
+
+Uwaga: `nvidia-smi` w tej VM nie pokazuje licznika NVENC ani obciążenia rdzeni RT
+(`utilization.gpu` pokazuje 100 %, ale `Encoder Stats` = 0) — to ograniczenie wirtualizacji.
+
 ## Moonlight end-to-end
 
 | Element | Wynik |
