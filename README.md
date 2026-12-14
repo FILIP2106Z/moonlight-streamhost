@@ -42,13 +42,18 @@ Wszystko jako usługi systemd (`enabled`), więc po restarcie VM wraca samo.
 ## Opcje
 
 ```bash
-sudo bash bootstrap.sh                     # pełny setup (z OpenCode)
+sudo bash bootstrap.sh                     # pełny setup (auto-detekcja środowiska)
+sudo bash bootstrap.sh --check             # plan działania, nic nie zmienia
+sudo bash bootstrap.sh --fps 120 --resolution 2560x1440   # tryb startowy
 sudo bash bootstrap.sh --with-xonotic      # + darmowa gra testowa (Xonotic)
 sudo bash bootstrap.sh --no-opencode       # bez agenta AI
 sudo bash bootstrap.sh --skip-driver       # nie ruszaj sterownika GPU
 sudo bash bootstrap.sh --with-benchmarks   # + GravityMark (Vulkan RT, ~190 MB)
 sudo TS_AUTHKEY=tskey-auth-... bash bootstrap.sh   # Tailscale bez przeglądarki
 ```
+
+Zawsze najpierw `--check` — pokazuje dystrybucję, profil, wybrany asset Sunshine
+i **czego brakuje** (np. `/dev/uinput` w kontenerze) bez zmieniania systemu.
 
 Po instalacji OpenCode wymaga jednorazowego logowania: `opencode auth login`
 (albo zmienne `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`). Uruchomienie: `opencode` w katalogu projektu.
@@ -70,8 +75,13 @@ Szczegóły: [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md).
 
 ## Wymagania
 
-- Linux x86_64, root, GPU z akceleracją (NVIDIA Turing+ dla NVENC, AMD/Intel dla VAAPI).
-- Ubuntu 22.04/24.04/26.04, Debian 12/13, Fedora, Arch (testowane: Ubuntu 24.04 + RTX A4000).
+- Linux x86_64 (arm64: częściowo — Sunshine ma deb/rpm arm64), root, GPU z akceleracją
+  (NVIDIA Turing+ dla NVENC, AMD/Intel dla VAAPI).
+- **Ubuntu, Debian, Fedora, Arch, openSUSE** (apt / dnf / pacman / zypper).
+  Testowane end-to-end: Ubuntu 24.04 + RTX A4000; pozostałe: dobór pakietów i assetu
+  Sunshine zweryfikowany na żywo, instalacja nieprzetestowana na sprzęcie.
+- Kontenery (Docker/LXC): działa best-effort — pełny streaming wymaga
+  `--device /dev/dri --device /dev/uinput --device /dev/net/tun --cap-add NET_ADMIN`.
 - **Publiczne UDP nie jest potrzebne** — cały ruch idzie przez Tailscale (hole punching albo DERP).
 - Dla Moonlighta poza LAN: Tailscale na kliencie (PC/Android/iOS).
 
@@ -89,14 +99,16 @@ Skrypt sam wykrywa major wersji sterownika:
 | Sterownik NVIDIA | Wersja Sunshine |
 |---|---|
 | ≥ 580 | najnowszy release |
-| < 580 (np. 570.x) | `2025.122.141614` (CUDA 12.x) |
+| < 580 (np. 570.x) | `v2025.122.141614` (CUDA 12.x) |
 
 Alternatywa: zainstalować `nvidia-driver-590` i użyć najnowszego Sunshine.
 
 ## Ograniczenia
 
 - **AMD/Intel**: konfiguracja `modesetting` jest best-effort — headless może wymagać dummy pluga/EDID.
-- **Sunshine poza apt**: dla Fedory/Archa skrypt nie instaluje Sunshine automatycznie (brak oficjalnego pakietu) — komunikat i instrukcja.
+- **Sunshine poza apt**: Fedora/openSUSE dostają rpm, Arch `pkg.tar.zst`, a jako fallback
+  wszędzie jest AppImage. Debian 12 (bookworm) nie ma deba w najnowszych release'ach —
+  skrypt cofa się do `v2025.122.141614`.
 - **Input**: wymaga `/dev/uinput`; jeśli kernel go nie ma (`modprobe uinput`), wirtualny pad nie powstanie.
 - Brak wsparcia dla HDR/AV1 na kartach bez tych enkoderów (A4000: H.264/HEVC).
 
@@ -125,10 +137,12 @@ AGENTS.md                 # zasady dla agentów AI: dostęp do GitHuba, tożsamo
 docs/MEASUREMENTS.md      # pomiary RTX A4000 / Oslo — RTT, NVENC, VRAM, E2E
 docs/GPU-UPGRADE.md       # 4090 / 5090 / L40S pod 4K RT/PT + ceny gpu.ai
 docs/TROUBLESHOOTING.md   # typowe awarie i fixy
+docs/ROADMAP-NONVM.md     # plan: 5 dystrybucji, GUI, 120 fps, HDR (z weryfikacją źródeł)
 scripts/verify.sh         # diagnostyka hosta
 scripts/pair-client.sh    # parowanie PIN-em przez API Sunshine
 scripts/measure-rtt.py    # RTT/jitter UDP-NTP
 scripts/vram-fill.py      # test VRAM do maksimum
+scripts/stream-mode.sh    # rozdzielczość/FPS dopasowana do klienta (prep-cmd Sunshine)
 scripts/ai-commit.sh      # commit z tożsamością modelu AI + współautorami
 scripts/ai-identity.sh    # detekcja modelu, trailerery, lista .ai-agents
 scripts/lint.sh           # lokalny lint
@@ -144,6 +158,7 @@ scripts/lint.sh           # lokalny lint
 |---|---|
 | `scripts/measure-rtt.py` | RTT/jitter UDP-NTP do wybranych celów (ICMP bywa blokowany) |
 | `scripts/vram-fill.py` | test alokacji VRAM do maksimum (wymaga `cupy-cuda12x`) |
+| `scripts/stream-mode.sh` | ustawia tryb wyjścia wg `SUNSHINE_CLIENT_WIDTH/HEIGHT/FPS` |
 | `scripts/pair-client.sh` | parowanie klienta PIN-em przez API Sunshine |
 | `scripts/verify.sh` | szybka diagnostyka hosta (X, GL, NVENC, porty, Tailscale) |
 | `scripts/ai-commit.sh` | commit z tożsamością modelu AI + współautorami z `.ai-agents` |
