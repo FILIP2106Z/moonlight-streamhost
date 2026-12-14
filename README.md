@@ -121,6 +121,7 @@ RTX 4090 / 5090. Analiza cen i wydajności (z odczytem gpu.ai z 2026-12-14):
 
 ```
 bootstrap.sh              # jedyny plik potrzebny na nowej VM (self-contained)
+AGENTS.md                 # zasady dla agentów AI: dostęp do GitHuba, tożsamość commitów
 docs/MEASUREMENTS.md      # pomiary RTX A4000 / Oslo — RTT, NVENC, VRAM, E2E
 docs/GPU-UPGRADE.md       # 4090 / 5090 / L40S pod 4K RT/PT + ceny gpu.ai
 docs/TROUBLESHOOTING.md   # typowe awarie i fixy
@@ -128,6 +129,8 @@ scripts/verify.sh         # diagnostyka hosta
 scripts/pair-client.sh    # parowanie PIN-em przez API Sunshine
 scripts/measure-rtt.py    # RTT/jitter UDP-NTP
 scripts/vram-fill.py      # test VRAM do maksimum
+scripts/ai-commit.sh      # commit z tożsamością modelu AI + współautorami
+scripts/ai-identity.sh    # detekcja modelu, trailerery, lista .ai-agents
 scripts/lint.sh           # lokalny lint
 ```
 
@@ -143,6 +146,8 @@ scripts/lint.sh           # lokalny lint
 | `scripts/vram-fill.py` | test alokacji VRAM do maksimum (wymaga `cupy-cuda12x`) |
 | `scripts/pair-client.sh` | parowanie klienta PIN-em przez API Sunshine |
 | `scripts/verify.sh` | szybka diagnostyka hosta (X, GL, NVENC, porty, Tailscale) |
+| `scripts/ai-commit.sh` | commit z tożsamością modelu AI + współautorami z `.ai-agents` |
+| `scripts/ai-identity.sh` | detekcja modelu, trailerery, zarządzanie listą współautorów |
 | `scripts/lint.sh` | lokalny lint: `bash -n`, `shellcheck`, `py_compile` |
 
 ## Licencja
