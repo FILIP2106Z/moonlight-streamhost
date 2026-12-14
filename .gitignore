@@ -3,3 +3,5 @@
 *.png
 .values/
 bootstrap.local.sh
+__pycache__/
+*.pyc
