@@ -676,9 +676,9 @@ setup_wayland_desktop() {
   dadd() {
     local c
     for c in "$@"; do
-      if pkg_has "$c"; then DPKGS+=("$c"); return 0; fi
+      if pkg_has "$c"; then DPKGS+=("$c"); break; fi
     done
-    return 1
+    return 0   # opcjonalne — brak pakietu nie może przerywać skryptu
   }
   dreq() {
     local role="$1"; shift
@@ -695,6 +695,7 @@ setup_wayland_desktop() {
   dadd schowek    wl-clipboard
   dadd xwayland   xwayland xorg-x11-server-Xwayland xorg-xwayland
   dadd portal     xdg-desktop-portal-wlr xdg-desktop-portal-hyprland xdg-desktop-portal-gtk
+  dreq qt-wayland qt6-wayland    # Sunshine (Qt) pada bez tego pluginu platformy Wayland
   dadd polkit     hyprpolkitagent lxpolkit polkit-gnome
   dadd inter      fonts-inter rsms-inter-fonts inter-font
   dadd emoji      fonts-noto-color-emoji
@@ -704,7 +705,7 @@ setup_wayland_desktop() {
   info "pakiety pulpitu (${#DPKGS[@]}): ${DPKGS[*]}"
   pkg_install "${DPKGS[@]}" || warn "część pakietów pulpitu nie zainstalowała się — sprawdź log"
 
-  local DESKTOP_TERM DESKTOP_LAUNCH
+  # DESKTOP_TERM/DESKTOP_LAUNCH muszą być globalne — używa ich konfiguracja Sunshine
   if   have foot;  then DESKTOP_TERM=foot
   elif have kitty; then DESKTOP_TERM=kitty
   else                  DESKTOP_TERM=xterm
@@ -1347,9 +1348,6 @@ minimum_fps_target = 0
 ${HDR_CFG}max_bitrate = 150000
 EOF
 
-# aplikacje dostępne w Moonlight
-CONNECTOR="$(DISPLAY=:0 xrandr 2>/dev/null | awk '/ connected/{print $1; exit}')"
-CONNECTOR="${CONNECTOR:-DP-0}"
 if [ "$DISPLAY_MODE" = wayland ]; then
   TERM_APP_CMD="$DESKTOP_TERM"
   GAME_HOME="$SUNSHINE_HOME"
