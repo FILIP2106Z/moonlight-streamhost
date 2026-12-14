@@ -11,7 +11,8 @@
 #
 #  Uruchomienie (host z NVIDIA):
 #    docker run -d --name streamhost --gpus all \
-#      --device /dev/dri --device /dev/uinput --device /dev/net/tun \
+#      --device /dev/dri --device /dev/uinput --device /dev/input \
+#      --device /dev/net/tun \
 #      --cap-add NET_ADMIN \
 #      -p 47984-47990:47984-47990/tcp -p 47984-47990:47984-47990/udp \
 #      -p 48010:48010/tcp -p 48010:48010/udp \
@@ -42,9 +43,9 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
 WORKDIR /opt/streamhost
 
 # Skrypty repo — bootstrap musi leżeć obok scripts/, bo stąd bierze stream-mode.sh
-COPY bootstrap.sh ./
+COPY bootstrap.sh install.sh ./
 COPY scripts/ ./scripts/
-RUN chmod +x bootstrap.sh scripts/*.sh scripts/*.py scripts/streamhost-session
+RUN chmod +x bootstrap.sh install.sh scripts/*.sh scripts/*.py scripts/streamhost-session
 
 # Katalogi runtime dla X11 i sesji (bez systemd nie ma tmpfiles)
 RUN mkdir -p /tmp/.X11-unix /run/user/0 /var/lib/streamhost /var/log \

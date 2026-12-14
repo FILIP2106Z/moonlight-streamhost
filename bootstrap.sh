@@ -718,7 +718,9 @@ setup_wayland_desktop() {
   # --- skrypty runtime ------------------------------------------------------
   fetch_helper streamhost-session
   fetch_helper theme-material.py
+  fetch_helper ai-issue.sh
   install -m 0755 "$HELPER_DIR/streamhost-session" /usr/local/bin/streamhost-session
+  install -m 0755 "$HELPER_DIR/ai-issue.sh" /usr/local/bin/ai-issue.sh
 
   # --- konfiguracje ---------------------------------------------------------
   local CFG="$SH_HOME/.config"

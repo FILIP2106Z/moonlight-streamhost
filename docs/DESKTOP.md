@@ -122,6 +122,7 @@ tail -f /run/streamhost/session.log
 | Waybar się nie pojawia | brak `waybar` w repo; `waybar` uruchamia `streamhost-session`, log w `session.log` |
 | brak dźwięku | `pactl info` w sesji; PipeWire + `wireplumber` muszą być zainstalowane |
 | HDR nie działa | oczekiwane na X11/sway; sprawdź klienta i `hevc_mode = 3` |
+| brak myszy/klawiatury | `/dev/uinput` niedostępny: sprawdź log sesji (`input:`), grupę `input`, reguły udev; w kontenerze dodaj `--device /dev/uinput --device /dev/input` |
 
 ## Czego nie robi
 

@@ -11,7 +11,13 @@ z motywem **Material You** (paleta z koloru nasiona, tapeta, Waybar, terminal fo
 Domyślna, sprawdzona ścieżka Xorg pozostaje bez zmian.
 
 ```bash
-# wersja z repo (zawsze najnowsza)
+# Instalator jednolinijkowy (zalecany) — pobiera wszystko i stawia OpenCode:
+curl -fsSL https://raw.githubusercontent.com/FILIP2106Z/moonlight-streamhost/main/install.sh | bash
+
+# z opcjami (np. pulpit Wayland, 120 fps):
+curl -fsSL https://raw.githubusercontent.com/FILIP2106Z/moonlight-streamhost/main/install.sh | bash -s -- --desktop auto --fps 120
+
+# albo ręcznie z repo (zawsze najnowsza wersja bootstrap.sh):
 curl -fsSL https://raw.githubusercontent.com/FILIP2106Z/moonlight-streamhost/main/bootstrap.sh -o bootstrap.sh
 sudo bash bootstrap.sh --with-xonotic
 ```
@@ -160,7 +166,8 @@ RTX 4090 / 5090. Analiza cen i wydajności (z odczytem gpu.ai z 2026-12-14):
 ## Struktura repo
 
 ```
-bootstrap.sh              # jedyny plik potrzebny na nowej VM (self-contained)
+install.sh                # jednolinijkowy instalator (curl | bash) — pobiera bootstrap, pyta o OpenCode
+bootstrap.sh              # główny instalator (self-contained, też działa standalone)
 AGENTS.md                 # zasady dla agentów AI: dostęp do GitHuba, tożsamość commitów
 docs/MEASUREMENTS.md      # pomiary RTX A4000 / Oslo — RTT, NVENC, VRAM, E2E
 docs/GPU-UPGRADE.md       # 4090 / 5090 / L40S pod 4K RT/PT + ceny gpu.ai
@@ -177,6 +184,7 @@ scripts/streamhost-session # sesja Wayland: kompozytor headless, D-Bus, audio, p
 scripts/theme-material.py # paleta Material You (OKLCH), tapeta PNG, configi
 scripts/ai-commit.sh      # commit z tożsamością modelu AI + współautorami
 scripts/ai-identity.sh    # detekcja modelu, trailerery, lista .ai-agents
+scripts/ai-issue.sh       # automatyczne tworzenie issue na GitHub z logów błędów
 scripts/lint.sh           # lokalny lint
 Dockerfile                # obraz kontenera (Xorg albo --desktop auto)
 ```
@@ -198,6 +206,7 @@ Dockerfile                # obraz kontenera (Xorg albo --desktop auto)
 | `scripts/verify.sh` | szybka diagnostyka hosta (X/Wayland, GL, NVENC, porty, Tailscale) |
 | `scripts/ai-commit.sh` | commit z tożsamością modelu AI + współautorami z `.ai-agents` |
 | `scripts/ai-identity.sh` | detekcja modelu, trailerery, zarządzanie listą współautorów |
+| `scripts/ai-issue.sh` | tworzenie issue na GitHub z logami błędów (przez `gh` lub API) |
 | `scripts/lint.sh` | lokalny lint: `bash -n`, `shellcheck`, `py_compile` |
 
 ## Licencja

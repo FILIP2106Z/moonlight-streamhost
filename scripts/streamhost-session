@@ -153,6 +153,36 @@ elif [ -S /run/pulse/native ]; then
   msg "audio: systemowy PulseAudio"
 fi
 
+# --- urządzenia wejścia (mysz/klawiatura z Moonlighta) ------------------------
+# Sunshine tworzy wirtualne urządzenia przez /dev/uinput; kompozytor musi je
+# czytać przez libinput. Bez dostępu input nie działa (obraz jest, sterowanie nie).
+setup_input_devices() {
+  local has_uinput=0
+  [ -e /dev/uinput ] && has_uinput=1
+
+  if [ "$has_uinput" -eq 1 ]; then
+    # Sprawdź, czy bieżący użytkownik może otworzyć /dev/uinput
+    if ! (exec 3<>/dev/uinput) 2>/dev/null; then
+      msg "input: brak dostępu do /dev/uinput — mysz/klawiatura z Moonlighta nie zadziałają"
+      msg "input: sprawdź: użytkownik w grupie 'input', reguły udev (60-uinput-streaming.rules)"
+      msg "input: w kontenerze: --device /dev/uinput --device /dev/input/*"
+    else
+      exec 3>&- 3<&-
+      msg "input: /dev/uinput dostępny (wirtualne urządzenia Sunshine)"
+    fi
+  else
+    msg "input: brak /dev/uinput — wirtualny pad/klawiatura nie powstaną"
+    msg "input: kontener: dodaj --device /dev/uinput; bare metal: modprobe uinput"
+  fi
+
+  # libinput: domyślnie czyta wszystkie urządzenia; nie wyłączamy backendu.
+  # WLR_LIBINPUT_NO_DEVICES=1 (dawniej w sway) blokował wirtualne inputy Sunshine.
+  export LIBINPUT_IGNORE_DEVICE=
+  # Hyprland/sway: upewnij się, że backend libinput jest włączony
+  # (domyślnie tak; jawne ustawienie nie szkodzi)
+  export WLR_LIBINPUT_NO_DEVICES=
+}
+
 # --- kompozytor -------------------------------------------------------------
 COMP_PID=""
 SESSION_DISPLAY=""
@@ -217,7 +247,9 @@ start_hyprland() {
 start_sway() {
   export XDG_CURRENT_DESKTOP=sway
   export WLR_BACKENDS=headless
-  export WLR_LIBINPUT_NO_DEVICES=1
+  # NIE ustawiamy WLR_LIBINPUT_NO_DEVICES — Sunshine tworzy wirtualne
+  # urządzenia wejścia przez /dev/uinput, a kompozytor musi je czytać.
+  # Bez tego mysz i klawiatura z Moonlighta nie działają.
   export WLR_RENDERER_ALLOW_SOFTWARE=1
   # sway 1.7+ odmawia startu z własnościowym NVIDIA bez tej flagi
   sway --unsupported-gpu -c "$HOME/.config/sway/config" >>"$LOG" 2>&1 9>&- &
@@ -249,6 +281,8 @@ start_sway() {
       || msg "sway: nie udało się ustawić trybu ${MODE}@${REFRESH}"
   fi
 }
+
+setup_input_devices
 
 case "$COMPOSITOR" in
   hyprland) start_hyprland || true ;;

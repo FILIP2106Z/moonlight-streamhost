@@ -10,6 +10,7 @@ powie dokładnie czego brakuje, zamiast kończyć się tajemniczym błędem.
 |---|---|---|
 | `--gpus all` (albo `--device /dev/dri`) | akceleracja GPU, NVENC/VAAPI | brak sprzętowego kodowania, `glxinfo` nie działa |
 | `--device /dev/uinput` | wirtualny pad i klawiatura | **brak sterowania w Moonlight** (obraz jest, input nie) |
+| `--device /dev/input` | urządzenia wejścia dla kompozytora | Wayland: kompozytor nie czyta wirtualnych inputów Sunshine |
 | `--device /dev/net/tun` + `--cap-add NET_ADMIN` | Tailscale | brak dostępu zdalnego (zostaje sieć lokalna) |
 | `--device /dev/snd` (opcjonalnie) | audio | brak dźwięku |
 
@@ -24,6 +25,7 @@ docker build -t moonlight-streamhost .
 docker run -d --name streamhost --gpus all \
   --device /dev/dri \
   --device /dev/uinput \
+  --device /dev/input \
   --device /dev/net/tun \
   --cap-add NET_ADMIN \
   -p 47984-47990:47984-47990/tcp \

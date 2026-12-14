@@ -4,13 +4,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 echo "== bash -n =="
-for f in bootstrap.sh scripts/*.sh scripts/streamhost-session; do
+for f in bootstrap.sh install.sh scripts/*.sh scripts/streamhost-session; do
   bash -n "$f"; echo "ok: $f"
 done
 
 echo "== shellcheck =="
 if command -v shellcheck >/dev/null; then
-  shellcheck -S warning bootstrap.sh scripts/*.sh scripts/streamhost-session && echo "ok: shellcheck"
+  shellcheck -S warning bootstrap.sh install.sh scripts/*.sh scripts/streamhost-session && echo "ok: shellcheck"
 else
   echo "shellcheck nie zainstalowany (apt install shellcheck) - pomijam"
 fi
