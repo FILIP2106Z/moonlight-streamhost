@@ -10,23 +10,45 @@ Opcjonalnie (`--desktop`) zamiast Xorga stawia **pulpit Wayland** — Hyprland l
 z motywem **Material You** (paleta z koloru nasiona, tapeta, Waybar, terminal foot).
 Domyślna, sprawdzona ścieżka Xorg pozostaje bez zmian.
 
+## Szybki start — jedna linijka
+
+> Pełna instrukcja krok po kroku (po instalacji, parowanie, mysz/klawiatura,
+> zgłaszanie błędów): **[docs/INSTALL.md](docs/INSTALL.md)**.
+
+Na maszynie z GPU (Ubuntu/Debian/Fedora/Arch/openSUSE, root/sudo) wklej:
+
 ```bash
-# Instalator jednolinijkowy (zalecany) — pobiera wszystko i stawia OpenCode:
-curl -fsSL https://raw.githubusercontent.com/FILIP2106Z/moonlight-streamhost/main/install.sh | bash
+# Instalator jednolinijkowy — pobiera wszystko, stawia Sunshine + Tailscale
+# i pyta, czy doinstalować OpenCode (agent AI do pomocy przy problemach):
+curl -fsSL https://raw.githubusercontent.com/FILIP2106Z/moonlight-streamhost/main/install.sh | sudo bash
 
-# z opcjami (np. pulpit Wayland, 120 fps):
-curl -fsSL https://raw.githubusercontent.com/FILIP2106Z/moonlight-streamhost/main/install.sh | bash -s -- --desktop auto --fps 120
-
-# albo ręcznie z repo (zawsze najnowsza wersja bootstrap.sh):
-curl -fsSL https://raw.githubusercontent.com/FILIP2106Z/moonlight-streamhost/main/bootstrap.sh -o bootstrap.sh
-sudo bash bootstrap.sh --with-xonotic
+# Wariant z pulpitem Wayland (Hyprland/sway, Material You) i 120 fps:
+curl -fsSL https://raw.githubusercontent.com/FILIP2106Z/moonlight-streamhost/main/install.sh | sudo bash -s -- --desktop auto --fps 120
 ```
 
-Po ~5–10 minutach masz host widoczny w Moonlight. Parowanie:
+Co dalej (2 minuty po instalacji ~5–10 min):
+
+1. Jeśli instalator napisał **ZRÓB REBOOT** → `sudo systemctl reboot`.
+2. Zaloguj Tailscale (o ile instalacja tego nie zrobiła):
+   `tailscale up --accept-dns=false --hostname gpu-stream`, potem
+   `tailscale ip -4` — ten adres wpiszesz w Moonlight.
+3. W Moonlight: **Add PC** → adres z kroku 2 → PIN, który pokaże Moonlight.
+4. Na hoście zamień PIN na parę (pobierz najpierw repo — patrz
+   [docs/INSTALL.md](docs/INSTALL.md), krok C):
+
+   ```bash
+   ./scripts/pair-client.sh 1234 moj-klient   # 1234 = PIN z Moonlight
+   ```
+
+5. W Moonlight otwórz **Desktop** i sprawdź obraz **oraz** mysz/klawiaturę.
+   Coś nie gra? `./scripts/verify.sh` powie, co padło — a błąd zgłosisz
+   jednym poleceniem (`scripts/ai-issue.sh`, opis w INSTALL.md, sekcja 5).
+
+Chcesz najpierw tylko zobaczyć plan (bez zmian)?
 
 ```bash
-# PIN pokazuje Moonlight po dodaniu hosta
-./scripts/pair-client.sh 1234 moj-klient
+curl -fsSL https://raw.githubusercontent.com/FILIP2106Z/moonlight-streamhost/main/bootstrap.sh -o /tmp/bootstrap.sh
+sudo bash /tmp/bootstrap.sh --check
 ```
 
 ## Co robi skrypt
@@ -109,7 +131,8 @@ Szczegóły: [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md).
   Testowane end-to-end: Ubuntu 24.04 + RTX A4000; pozostałe: dobór pakietów i assetu
   Sunshine zweryfikowany na żywo, instalacja nieprzetestowana na sprzęcie.
 - Kontenery (Docker/LXC): działa best-effort — pełny streaming wymaga
-  `--device /dev/dri --device /dev/uinput --device /dev/net/tun --cap-add NET_ADMIN`.
+  `--device /dev/dri --device /dev/uinput --device /dev/input --device /dev/net/tun --cap-add NET_ADMIN`
+  (bez `/dev/input` kompozytor Wayland nie czyta inputu z Moonlighta).
   Wariant Wayland w kontenerze: `--desktop auto` (zob. [docs/CONTAINER.md](docs/CONTAINER.md)).
 - **Publiczne UDP nie jest potrzebne** — cały ruch idzie przez Tailscale (hole punching albo DERP).
 - Dla Moonlighta poza LAN: Tailscale na kliencie (PC/Android/iOS).
@@ -166,8 +189,9 @@ RTX 4090 / 5090. Analiza cen i wydajności (z odczytem gpu.ai z 2026-12-14):
 ## Struktura repo
 
 ```
-install.sh                # jednolinijkowy instalator (curl | bash) — pobiera bootstrap, pyta o OpenCode
+install.sh                # jednolinijkowy instalator (curl | sudo bash) — pobiera bootstrap, pyta o OpenCode
 bootstrap.sh              # główny instalator (self-contained, też działa standalone)
+docs/INSTALL.md           # instrukcja krok po kroku: instalacja, parowanie, input, zgłaszanie błędów
 AGENTS.md                 # zasady dla agentów AI: dostęp do GitHuba, tożsamość commitów
 docs/MEASUREMENTS.md      # pomiary RTX A4000 / Oslo — RTT, NVENC, VRAM, E2E
 docs/GPU-UPGRADE.md       # 4090 / 5090 / L40S pod 4K RT/PT + ceny gpu.ai

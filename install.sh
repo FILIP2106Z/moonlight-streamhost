@@ -3,10 +3,13 @@
 #  install.sh — jednolinijkowy instalator moonlight-streamhost
 # =============================================================================
 #  Użycie:
-#    curl -fsSL https://raw.githubusercontent.com/FILIP2106Z/moonlight-streamhost/main/install.sh | bash
+#    curl -fsSL https://raw.githubusercontent.com/FILIP2106Z/moonlight-streamhost/main/install.sh | sudo bash
 #
 #    # z opcjami bootstrap.sh:
-#    curl -fsSL https://raw.githubusercontent.com/FILIP2106Z/moonlight-streamhost/main/install.sh | bash -s -- --desktop auto --fps 120
+#    curl -fsSL https://raw.githubusercontent.com/FILIP2106Z/moonlight-streamhost/main/install.sh | sudo bash -s -- --desktop auto --fps 120
+#
+#  UWAGA: przy `curl | bash` stdin to sam skrypt, dlatego pytania do
+#  użytkownika czytamy z /dev/tty (osobny fd 3), a nie ze stdin.
 #
 #  Co robi:
 #    1. Pobiera bootstrap.sh i skrypty pomocnicze z repozytorium
@@ -45,8 +48,11 @@ usage() {
 install.sh — jednolinijkowy instalator moonlight-streamhost
 
 Użycie:
-  curl -fsSL https://raw.githubusercontent.com/FILIP2106Z/moonlight-streamhost/main/install.sh | bash
-  curl -fsSL https://raw.githubusercontent.com/FILIP2106Z/moonlight-streamhost/main/install.sh | bash -s -- --desktop auto --fps 120
+  curl -fsSL https://raw.githubusercontent.com/FILIP2106Z/moonlight-streamhost/main/install.sh | sudo bash
+  curl -fsSL https://raw.githubusercontent.com/FILIP2106Z/moonlight-streamhost/main/install.sh | sudo bash -s -- --desktop auto --fps 120
+
+  Bez uprawnień roota skrypt zatrzyma się z wyjaśnieniem — instalacja
+  pakietów i sterownika wymaga roota (sudo).
 
 Opcje install.sh:
   --no-opencode-prompt    nie pytaj o OpenCode (zainstaluj bez agenta)
@@ -84,13 +90,25 @@ while [ $# -gt 0 ]; do
 done
 
 # --- wykrywanie TTY ------------------------------------------------------------
+# Przy `curl ... | sudo bash` stdin niesie skrypt, więc pytania czytamy
+# z /dev/tty (fd 3). Bez TTY (CI, pipe bez terminala) nie pytamy wcale.
 HAS_TTY=0
-[ -t 0 ] && HAS_TTY=1
+if { exec 3</dev/tty; } 2>/dev/null; then HAS_TTY=1; fi
+
+ask_tty() {  # ask_tty "Pytanie? " -> zmienna ANS
+  ANS=""
+  [ "$HAS_TTY" -eq 1 ] || return 0
+  IFS= read -r -p "$1" ANS <&3 || ANS=""
+}
 
 log "moonlight-streamhost — instalator jednolinijkowy"
 info "Repozytorium: $REPO_API"
 info "Katalog roboczy: $WORK_DIR"
 echo
+
+[ "$(id -u)" -eq 0 ] || die "brak uprawnień roota. Uruchom ponownie przez sudo, np.:
+  curl -fsSL $REPO_URL/install.sh | sudo bash
+  (albo pobierz install.sh i uruchom: sudo bash install.sh)"
 
 # --- 1. Pobieranie plików -----------------------------------------------------
 log "Pobieram skrypty z repozytorium..."
@@ -129,8 +147,8 @@ elif [ "$OPENCODE_PROMPT" = yes ] || { [ "$OPENCODE_PROMPT" = auto ] && [ "$HAS_
   (możesz odmówić — instalacja streamingu zadziała bez niego)
 
 EOF
-  read -r -p "  Zainstalować OpenCode? [T/n] " ans || ans=""
-  case "$ans" in
+  ask_tty "  Zainstalować OpenCode? [T/n] "
+  case "$ANS" in
     n|N|nie|Nie|NIE|no|No|NO) WITH_OPENCODE=0; info "OpenCode: pomijam" ;;
     *) WITH_OPENCODE=1; info "OpenCode: instaluję" ;;
   esac
@@ -159,8 +177,8 @@ elif [ "$WITH_OPENCODE" -eq 1 ] && [ "$HAS_TTY" -eq 1 ] && [ "$OPENCODE_PROMPT" 
   /root/.config/streamhost/github_token, uprawnienia 600).
 
 EOF
-  read -r -p "  Skonfigurować zgłaszanie błędów na GitHub? [t/N] " ans || ans=""
-  case "$ans" in
+  ask_tty "  Skonfigurować zgłaszanie błędów na GitHub? [t/N] "
+  case "$ANS" in
     t|T|tak|Tak|TAK|y|Y) SETUP_GITHUB=1 ;;
     *) info "GitHub: pomijam (błędy zgłosisz ręcznie)" ;;
   esac
@@ -184,9 +202,9 @@ if [ "$SETUP_GITHUB" -eq 1 ]; then
   tylko dla tego repo) z https://github.com/settings/tokens
 
 EOF
-    read -r -p "  Ścieżka do pliku z tokenem (Enter = /root/.config/streamhost/github_token): " token_path || token_path=""
-    if [ -n "$token_path" ]; then
-      TOKEN_DEST="$token_path"
+    ask_tty "  Ścieżka do pliku z tokenem (Enter = /root/.config/streamhost/github_token): "
+    if [ -n "$ANS" ]; then
+      TOKEN_DEST="$ANS"
     fi
     if [ -r "$TOKEN_DEST" ]; then
       info "GitHub: znaleziono token w $TOKEN_DEST"
@@ -217,4 +235,5 @@ if [ -n "${GH_TOKEN_FILE:-}" ]; then
 fi
 
 # Uruchom bootstrap z tego katalogu (musi widzieć scripts/)
+[ "$HAS_TTY" -eq 1 ] && exec 3<&- || true
 exec bash "$WORK_DIR/bootstrap.sh" "${BOOTSTRAP_ARGS[@]}"
