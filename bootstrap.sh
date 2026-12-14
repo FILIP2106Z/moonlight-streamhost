@@ -1370,6 +1370,20 @@ else
   GAME_HOME=/root
 fi
 
+# Sunshine nie uruchamia polecenia złożonego z `cd ... && ...` — kończy je
+# błędem „Permission denied”. Xonotic wymaga katalogu gry, więc wystawiamy
+# prosty launcher i wskazujemy go w apps.json.
+XONOTIC_LAUNCH="$GAME_HOME/xonotic-launch.sh"
+cat > "$XONOTIC_LAUNCH" <<EOF
+#!/usr/bin/env bash
+cd "$GAME_HOME/Xonotic" || exit 1
+exec ./xonotic-linux64-sdl +r_fullscreen 1 +vid_vsync 0
+EOF
+chmod 0755 "$XONOTIC_LAUNCH"
+if [ "$DISPLAY_MODE" = wayland ]; then
+  chown "$SH_USER:$SH_USER" "$XONOTIC_LAUNCH" 2>/dev/null || true
+fi
+
 if [ ! -f "$SUNSHINE_CFG/apps.json" ]; then
 cat > "$SUNSHINE_CFG/apps.json" <<EOF
 {
@@ -1380,12 +1394,39 @@ cat > "$SUNSHINE_CFG/apps.json" <<EOF
     { "name": "Terminal", "cmd": "$TERM_APP_CMD", "image-path": "desktop.png",
       "prep-cmd": [{ "do": "/usr/local/bin/stream-mode.sh", "undo": "/usr/local/bin/stream-mode.sh --reset" }] },
     { "name": "Test Pattern (1080p60)", "cmd": "ffplay -f lavfi -i testsrc2=size=1920x1080:rate=60 -fs", "image-path": "desktop.png" },
-    { "name": "Xonotic", "cmd": "cd $GAME_HOME/Xonotic && ./xonotic-linux64-sdl +r_fullscreen 1 +vid_vsync 0", "image-path": "desktop.png",
+    { "name": "Xonotic", "cmd": "$XONOTIC_LAUNCH", "image-path": "desktop.png",
       "prep-cmd": [{ "do": "/usr/local/bin/stream-mode.sh", "undo": "/usr/local/bin/stream-mode.sh --reset" }] },
     { "name": "Steam Big Picture", "detached": ["setsid steam steam://open/bigpicture"], "image-path": "steam.png" }
   ]
 }
 EOF
+fi
+
+# Migracja istniejących instalacji: starsze wersje wpisywały w apps.json
+# polecenie `cd ... && ...`, którego Sunshine nie uruchamia. Podmień je na
+# launcher bez ingerowania w pozostałe aplikacje użytkownika.
+if [ -f "$SUNSHINE_CFG/apps.json" ]; then
+  if ! SUNSHINE_APPS="$SUNSHINE_CFG/apps.json" XONOTIC_LAUNCH="$XONOTIC_LAUNCH" python3 - <<'PYJSON'
+import json, os
+p = os.environ["SUNSHINE_APPS"]
+try:
+    with open(p) as f:
+        data = json.load(f)
+except Exception:
+    raise SystemExit(0)
+for app in data.get("apps", []):
+    if app.get("name") == "Xonotic":
+        app["cmd"] = os.environ["XONOTIC_LAUNCH"]
+with open(p, "w") as f:
+    json.dump(data, f, indent=2)
+    f.write("\n")
+PYJSON
+  then
+    warn "nie udało się zmigrować wpisu Xonotic w $SUNSHINE_CFG/apps.json — popraw go ręcznie"
+  fi
+  if [ "$DISPLAY_MODE" = wayland ]; then
+    chown "$SUNSHINE_USER:$SUNSHINE_USER" "$SUNSHINE_CFG/apps.json" 2>/dev/null || true
+  fi
 fi
 
 # dynamiczna rozdzielczość: skrypt wołany przez Sunshine z SUNSHINE_CLIENT_*
