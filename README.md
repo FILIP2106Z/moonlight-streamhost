@@ -7,7 +7,8 @@ headless Xorg, kodowanie sprzętowe (NVENC / VAAPI), virtualny pad przez `/dev/u
 wirtualne wyjście audio i tunel Tailscale — bez klienta VPN na routerze.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/<user>/moonlight-streamhost/main/bootstrap.sh -o bootstrap.sh
+# wersja z repo (zawsze najnowsza)
+curl -fsSL https://raw.githubusercontent.com/FILIP2106Z/moonlight-streamhost/main/bootstrap.sh -o bootstrap.sh
 sudo bash bootstrap.sh --with-xonotic
 ```
 
@@ -79,6 +80,19 @@ Alternatywa: zainstalować `nvidia-driver-590` i użyć najnowszego Sunshine.
 | Upload / download | 346 / 208 Mbps |
 
 Szczegóły i metody pomiaru: [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md).
+
+## Struktura repo
+
+```
+bootstrap.sh              # jedyny plik potrzebny na nowej VM (self-contained)
+docs/MEASUREMENTS.md      # pomiary RTX A4000 / Oslo — RTT, NVENC, VRAM, E2E
+docs/TROUBLESHOOTING.md   # typowe awarie i fixy
+scripts/verify.sh         # diagnostyka hosta
+scripts/pair-client.sh    # parowanie PIN-em przez API Sunshine
+scripts/measure-rtt.py    # RTT/jitter UDP-NTP
+scripts/vram-fill.py      # test VRAM do maksimum
+scripts/lint.sh           # lokalny lint
+```
 
 ## Rozwiązywanie problemów
 
