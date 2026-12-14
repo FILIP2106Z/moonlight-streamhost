@@ -10,6 +10,7 @@
 #    sudo bash bootstrap-streamhost.sh --with-xonotic      # + darmowa gra testowa
 #    sudo TS_AUTHKEY=tskey-auth-xxx bash bootstrap-streamhost.sh   # bez przeglądarki
 #    sudo bash bootstrap-streamhost.sh --skip-driver       # gdy driver już jest
+#    sudo bash bootstrap-streamhost.sh --no-opencode       # bez agenta OpenCode
 #
 #  Idempotentny: można uruchamiać wielokrotnie, nie psuje istniejącej konfiguracji.
 #  Wymaga roota. Nie rusza firewalla/rountingu (żadnego exit-node — AUP).
@@ -21,11 +22,13 @@ SUNSHINE_MIN_DRIVER_FOR_LATEST=580
 STATE_DIR="/var/lib/streamhost"
 LOG="/var/log/streamhost-bootstrap.log"
 WITH_XONOTIC=0
+WITH_OPENCODE=1
 SKIP_DRIVER=0
 
 for a in "$@"; do
   case "$a" in
     --with-xonotic) WITH_XONOTIC=1 ;;
+    --no-opencode)  WITH_OPENCODE=0 ;;
     --skip-driver)  SKIP_DRIVER=1 ;;
     -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     *) echo "Nieznany argument: $a"; exit 1 ;;
@@ -435,7 +438,29 @@ fi
 ls -l /dev/uinput
 
 # -----------------------------------------------------------------------------
-log "8/10 Tailscale"
+log "8/11 OpenCode (agent AI w terminalu, opcjonalny)"
+# -----------------------------------------------------------------------------
+if [ "$WITH_OPENCODE" -eq 1 ]; then
+  OC_BIN=/root/.opencode/bin/opencode
+  if [ ! -x "$OC_BIN" ]; then
+    # oficjalny instalator: binarka do ~/.opencode/bin, bez modyfikacji rc (robimy symlink)
+    HOME=/root curl -fsSL --max-time 300 https://opencode.ai/install \
+      | HOME=/root bash -s -- --no-modify-path >/dev/null
+    chown -R root:root /root/.opencode 2>/dev/null || true
+  fi
+  ln -sf "$OC_BIN" /usr/local/bin/opencode
+  # PATH dla innych powłok/użytkowników
+  cat > /etc/profile.d/opencode.sh <<'EOP'
+export PATH="$PATH:/root/.opencode/bin"
+EOP
+  echo "OpenCode: $(opencode --version 2>/dev/null || echo 'brak w PATH')"
+  echo "Logowanie: 'opencode auth login' (albo zmienne ANTHROPIC_API_KEY / OPENAI_API_KEY)"
+else
+  echo "pomijam OpenCode (--no-opencode)"
+fi
+
+# -----------------------------------------------------------------------------
+log "9/11 Tailscale"
 # -----------------------------------------------------------------------------
 if ! command -v tailscale >/dev/null 2>&1; then
   curl -fsSL --max-time 180 https://tailscale.com/install.sh | sh
@@ -453,7 +478,7 @@ fi
 echo "NIE używaj --advertise-exit-node (AUP dostawcy + niepotrzebne)."
 
 # -----------------------------------------------------------------------------
-log "9/10 Start usług"
+log "10/11 Start usług"
 # -----------------------------------------------------------------------------
 systemctl daemon-reload
 systemctl enable --now xorg-headless.service openbox.service
@@ -464,12 +489,13 @@ systemctl is-active xorg-headless openbox sunshine || true
 if [ -n "$AUDIO_SERVICE" ]; then systemctl is-active "$AUDIO_SERVICE" || true; fi
 
 # -----------------------------------------------------------------------------
-log "10/10 Weryfikacja + kredencjale"
+log "11/11 Weryfikacja + kredencjale"
 # -----------------------------------------------------------------------------
 DISPLAY=:0 xdpyinfo | grep -E 'dimensions|depth of root' || warn "X nie odpowiada — sprawdź /var/log/Xorg.0.log"
 DISPLAY=:0 glxinfo -B 2>/dev/null | grep -E 'OpenGL renderer|OpenGL version' || warn "brak akceleracji GL"
 ss -tlnp 2>/dev/null | grep -E '4798|4799' | awk '{print "listen:", $4}'
 tailscale ip -4 2>/dev/null || true
+command -v opencode >/dev/null 2>&1 && echo "opencode: $(opencode --version 2>/dev/null)"
 
 if [ ! -f /root/.config/sunshine/sunshine_state.json ]; then
   WEBUI_USER="${WEBUI_USER:-admin}"
@@ -504,6 +530,10 @@ Parowanie klienta:
      curl -sk -u admin:$(cat /root/.sunshine_webui_pass) -X POST https://127.0.0.1:47990/api/pin \
           -H 'Content-Type: application/json' -d '{"pin":"1234","name":"klient"}'
   3) w Moonlight: 1920x1080, 60 FPS, 20 Mbps
+
+OpenCode (agent AI):
+  opencode              # uruchom w katalogu projektu
+  opencode auth login   # jednorazowe logowanie do providera modeli
 
 Pamiętaj: to VM płatna za godzinę — po testach ZTERMINUJ instancję.
 EOT

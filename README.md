@@ -28,15 +28,29 @@ curl -sk -u admin:$(cat /root/.sunshine_webui_pass) \
 | 1 | Detekcja dystrybucji, GPU, wirtualizacji, `/dev/uinput`, `/dev/net/tun` | jeden skrypt na różne maszyny |
 | 2 | Instalacja pakietów (apt / dnf / pacman) | mapowanie nazw pakietów per dystrybucja |
 | 3 | Sterownik GPU; przy braku — instalacja + **auto-wznowienie po reboocie** | obraz VM często nie ma drivera |
-| 4 | `xorg.conf` z BusID z `nvidia-smi pci.bus_id` | `AllowEmptyInitialConfiguration` + `UseEDID=false` = brak monitora |
-| 5 | Xorg :0 + Openbox | okna bez WM nie mapują się poprawnie |
-| 6 | Audio: `module-null-sink` (monitor = źródło dla Sunshine) | headless nie ma karty dźwiękowej |
-| 7 | Sunshine w wersji dobranej do sterownika | patrz „Pułapka CUDA” niżej |
-| 8 | `udev` dla `/dev/uinput` | bez tego brak klawiatury/pada |
+| 4 | `xorg.conf` z BusID z `nvidia-smi pci.bus_id` + start Xorg :0 z Openboxem | `AllowEmptyInitialConfiguration` + `UseEDID=false` = brak monitora |
+| 5 | Audio: `module-null-sink` (monitor = źródło dla Sunshine) | headless nie ma karty dźwiękowej |
+| 6 | Sunshine w wersji dobranej do sterownika | patrz „Pułapka CUDA" niżej |
+| 7 | `udev` dla `/dev/uinput` | bez tego brak klawiatury/pada |
+| 8 | **OpenCode** (agent AI) do `~/.opencode/bin` + symlink w `/usr/local/bin` | żeby na maszynie dało się od razu pracować |
 | 9 | Tailscale (`TS_AUTHKEY` = bez przeglądarki) | NAT/brak publicznego UDP |
-| 10 | Weryfikacja: glxinfo, porty, self-test NVENC | dowód, że kodowanie sprzętowe działa |
+| 10 | Start usług systemd | wszystko `enabled` |
+| 11 | Weryfikacja: glxinfo, porty, self-test NVENC | dowód, że kodowanie sprzętowe działa |
 
 Wszystko jako usługi systemd (`enabled`), więc po restarcie VM wraca samo.
+
+## Opcje
+
+```bash
+sudo bash bootstrap.sh                     # pełny setup (z OpenCode)
+sudo bash bootstrap.sh --with-xonotic      # + darmowa gra testowa (Xonotic)
+sudo bash bootstrap.sh --no-opencode       # bez agenta AI
+sudo bash bootstrap.sh --skip-driver       # nie ruszaj sterownika GPU
+sudo TS_AUTHKEY=tskey-auth-... bash bootstrap.sh   # Tailscale bez przeglądarki
+```
+
+Po instalacji OpenCode wymaga jednorazowego logowania: `opencode auth login`
+(albo zmienne `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`). Uruchomienie: `opencode` w katalogu projektu.
 
 ## Wymagania
 
