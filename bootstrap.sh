@@ -1351,6 +1351,17 @@ ${HDR_CFG}max_bitrate = 150000
 csrf_allowed_origins = https://localhost:47990
 EOF
 
+# Sunshine (GBM) szuka sztywno /dev/dri/renderD128 — w kontenerach i na
+# niektórych maszynach GPU jest jako renderD129+. Bez symlinku GBM pada i
+# Moonlight pokazuje czarny ekran mimo poprawnego capture wlr.
+if [ "$DISPLAY_MODE" = wayland ] && [ -e /dev/dri ] && [ ! -e /dev/dri/renderD128 ]; then
+  for rn in /dev/dri/renderD*; do
+    [ -e "$rn" ] || continue
+    ln -sf "$rn" /dev/dri/renderD128 2>/dev/null && info "DRM: symlink renderD128 -> $(basename "$rn") (fix GBM dla Sunshine)"
+    break
+  done
+fi
+
 if [ "$DISPLAY_MODE" = wayland ]; then
   TERM_APP_CMD="$DESKTOP_TERM"
   GAME_HOME="$SUNSHINE_HOME"
