@@ -1346,6 +1346,9 @@ ${CAPTURE_CFG:+capture = $CAPTURE_CFG}
 ${OUTPUT_CFG}
 minimum_fps_target = 0
 ${HDR_CFG}max_bitrate = 150000
+# Web UI przez Tailscale/LAN wymaga jawnego origin (ochrona CSRF Sunshine).
+# Bootstrap dopisze adres IP Tailscale na końcu instalacji (sekcja 11/11).
+csrf_allowed_origins = https://localhost:47990
 EOF
 
 if [ "$DISPLAY_MODE" = wayland ]; then
@@ -1671,6 +1674,20 @@ else
 fi
 ss -tlnp 2>/dev/null | grep -E '4798|4799' | awk '{print "listen:", $4}' || true
 have tailscale && { tailscale ip -4 2>/dev/null || true; }
+# CSRF: Web UI Sunshine odrzuca originy spoza listy — dopisz IP Tailscale, żeby
+# https://<tailscale-ip>:47990 działało bez ręcznej edycji configu po instalacji.
+if have tailscale; then
+  TS_IP="$(tailscale ip -4 2>/dev/null | head -1 || true)"
+  if [ -n "$TS_IP" ] && [ -f "$SUNSHINE_CFG/sunshine.conf" ]; then
+    ORIGIN="https://$TS_IP:47990"
+    if ! grep -q "csrf_allowed_origins.*$TS_IP" "$SUNSHINE_CFG/sunshine.conf" 2>/dev/null; then
+      # dopisz jako dodatkowy origin (Sunshine akceptuje wiele linii / przecinki)
+      sed -i "s|^csrf_allowed_origins = .*|&\ncsrf_allowed_origins = $ORIGIN|" "$SUNSHINE_CFG/sunshine.conf" 2>/dev/null || true
+      chown "$SUNSHINE_USER:$SUNSHINE_USER" "$SUNSHINE_CFG/sunshine.conf" 2>/dev/null || true
+      info "CSRF: dodano origin Web UI $ORIGIN do sunshine.conf"
+    fi
+  fi
+fi
 have opencode && echo "opencode: $(opencode --version 2>/dev/null)"
 
 if [ ! -f "$SUNSHINE_CFG/sunshine_state.json" ]; then
