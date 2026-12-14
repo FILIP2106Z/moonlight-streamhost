@@ -1,0 +1,133 @@
+# Kontenery (Docker / LXC)
+
+Host streamingu **da się** uruchomić w kontenerze, ale kontener musi dostać trzy
+urządzenia i jedną capability. Bez nich skrypt zadziała częściowo — i `--check`
+powie dokładnie czego brakuje, zamiast kończyć się tajemniczym błędem.
+
+## Co jest potrzebne i dlaczego
+
+| Zasób | Do czego | Co się dzieje bez tego |
+|---|---|---|
+| `--gpus all` (albo `--device /dev/dri`) | akceleracja GPU, NVENC/VAAPI | brak sprzętowego kodowania, `glxinfo` nie działa |
+| `--device /dev/uinput` | wirtualny pad i klawiatura | **brak sterowania w Moonlight** (obraz jest, input nie) |
+| `--device /dev/net/tun` + `--cap-add NET_ADMIN` | Tailscale | brak dostępu zdalnego (zostaje sieć lokalna) |
+| `--device /dev/snd` (opcjonalnie) | audio | brak dźwięku |
+
+Kontener **nie potrzebuje** systemd. Jeśli PID 1 nie jest systemd, bootstrap
+zamiast unitów generuje `streamhost-start.sh` / `streamhost-stop.sh`.
+
+## Uruchomienie
+
+```bash
+docker build -t moonlight-streamhost .
+
+docker run -d --name streamhost --gpus all \
+  --device /dev/dri \
+  --device /dev/uinput \
+  --device /dev/net/tun \
+  --cap-add NET_ADMIN \
+  -p 47984-47990:47984-47990/tcp \
+  -p 47984-47990:47984-47990/udp \
+  -p 48010:48010/tcp \
+  -p 48010:48010/udp \
+  moonlight-streamhost
+```
+
+Potem setup i start:
+
+```bash
+docker exec -it streamhost bash -lc 'cd /opt/streamhost && ./bootstrap.sh --skip-driver'
+docker exec -it streamhost /usr/local/bin/streamhost-start.sh
+```
+
+Zanim cokolwiek zainstalujesz, sprawdź plan:
+
+```bash
+docker exec -it streamhost bash -lc 'cd /opt/streamhost && ./bootstrap.sh --check'
+```
+
+## Przykładowy wynik `--check` (kontener bez urządzeń)
+
+Ten projekt był rozwijany w kontenerze Docker (Ubuntu 22.04, A4000, driver 595.99.02)
+i realny wynik jest taki:
+
+```
+środowisko  : container (wirtualizacja: docker, kontener: docker, systemd: NIE)
+GPU         : NVIDIA RTX A4000 (driver 595.99.02)
+urządzenia  : uinput=0 tun=0 dri=1
+
+  Sunshine:
+    tag            v2026.914.233613
+    typ pakietu    deb
+    URL            .../sunshine_2026.914.233613-1%2Bubuntu22.04_amd64.deb
+
+  Braki w tym środowisku:
+    - /dev/uinput: brak wirtualnego pada/klawiatury (dodaj --device /dev/uinput)
+    - /dev/net/tun: brak Tailscale (dodaj --device /dev/net/tun --cap-add NET_ADMIN)
+    - brak systemd: usługi będą startować skryptami, nie przez systemctl
+```
+
+## LXC / Proxmox
+
+LXC nie ma `--device` w rozumieniu Dockera — urządzenia dodaje się przez `cgroup`
+allow + bind mount:
+
+```bash
+# na hoście Proxmox (CTID = id kontenera)
+echo 'lxc.cgroup2.devices.allow: c 10:200 rwm' >> /etc/pve/lxc/CTID.conf   # /dev/net/tun
+echo 'lxc.mount.entry: /dev/net/tun dev/net/tun none bind,create=file 0 0' >> /etc/pve/lxc/CTID.conf
+echo 'lxc.cgroup2.devices.allow: c 10:223 rwm' >> /etc/pve/lxc/CTID.conf   # /dev/uinput
+echo 'lxc.mount.entry: /dev/uinput dev/uinput none bind,create=file 0 0' >> /etc/pve/lxc/CTID.conf
+```
+
+Do GPU: `lxc.cgroup2.devices.allow: c 195:* rwm` + bind `/dev/nvidia*` i `/dev/dri/*`.
+
+## Czego w kontenerze nie zrobisz
+
+- **HDR** — wymaga KMS capture z realnym HDR-owym wyjściem, a nie wirtualnego framebuffera.
+  Wyjątek: wirtualne wyjście Hyprland z `bitdepth 10` potrafi oddać 10-bitowy obraz do
+  capture `wlr`, ale klient i tak musi obsłużyć HDR — traktuj to jako eksperyment.
+- **Zmiana rozdzielczości bez Xorg/Waylanda** — jeśli nie ma żadnego kompozytora,
+  `stream-mode.sh` nie ma czym sterować.
+- **Tailscale bez `NET_ADMIN`** — `tailscale up` zwróci błąd o uprawnieniach.
+
+## Wayland w kontenerze (sway + Material You)
+
+Kontener nie potrzebuje Xorga, żeby streamować: bootstrap z `--desktop auto`
+stawia **sway** z backendem `headless` (Ubuntu 24.04 nie ma Hyprlanda w repo,
+więc `auto` wybiera sway). Sesja działa jako użytkownik `streamhost`, bo sway
+odmawia startu jako root.
+
+```bash
+docker exec -it streamhost bash -lc 'cd /opt/streamhost && ./bootstrap.sh --desktop auto --skip-driver'
+```
+
+Wymagania:
+
+- `--device /dev/dri` (albo `--gpus all`) — bez tego kompozytor działa na
+  llvmpipe (software), co wystarcza do pulpitu, ale nie do 120 fps.
+- `--device /dev/uinput` — nadal potrzebny do sterowania z Moonlight; sesja
+  Wayland nie zmienia tej potrzeby.
+- Brak systemd → bootstrap generuje `streamhost-start.sh`, który uruchamia
+  `streamhost-session` (kompozytor) i Sunshine jako `streamhost`.
+
+Sprawdzenie po starcie:
+
+```bash
+docker exec -it streamhost /usr/local/bin/streamhost-start.sh
+docker exec -it streamhost bash -lc 'cat /run/streamhost/session.env'
+docker exec -it streamhost bash -lc '. /run/streamhost/session.env && swaymsg -t get_outputs -r | head'
+```
+
+Uwaga: `stream-mode.sh` przy capture `wlr` ustawia **2× FPS klienta** na wyjściu
+(120 fps streamu → 240 Hz wirtualnego monitora), więc wariant 4K@120 wymaga
+sprawnego GPU; na samym CPU to nie wyjdzie.
+
+## Architektura a kontener
+
+`--check` rozpoznaje profil `container` po `/.dockerenv`, `/run/.containerenv`
+albo `cgroup` (docker/lxc/kubepods). Profil wpływa na:
+
+- brak instalacji demona audio (nie ma gdzie go podłączyć),
+- start/stop skryptami zamiast `systemctl`,
+- ostrzeżenia o brakujących urządzeniach zamiast twardego `die`.
