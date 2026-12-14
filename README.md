@@ -6,6 +6,10 @@ Skrypt stawia kompletne, działające środowisko na świeżej maszynie z GPU (V
 headless Xorg, kodowanie sprzętowe (NVENC / VAAPI), virtualny pad przez `/dev/uinput`,
 wirtualne wyjście audio i tunel Tailscale — bez klienta VPN na routerze.
 
+Opcjonalnie (`--desktop`) zamiast Xorga stawia **pulpit Wayland** — Hyprland lub sway —
+z motywem **Material You** (paleta z koloru nasiona, tapeta, Waybar, terminal foot).
+Domyślna, sprawdzona ścieżka Xorg pozostaje bez zmian.
+
 ```bash
 # wersja z repo (zawsze najnowsza)
 curl -fsSL https://raw.githubusercontent.com/FILIP2106Z/moonlight-streamhost/main/bootstrap.sh -o bootstrap.sh
@@ -16,9 +20,7 @@ Po ~5–10 minutach masz host widoczny w Moonlight. Parowanie:
 
 ```bash
 # PIN pokazuje Moonlight po dodaniu hosta
-curl -sk -u admin:$(cat /root/.sunshine_webui_pass) \
-  -X POST https://127.0.0.1:47990/api/pin \
-  -H 'Content-Type: application/json' -d '{"pin":"1234","name":"moj-klient"}'
+./scripts/pair-client.sh 1234 moj-klient
 ```
 
 ## Co robi skrypt
@@ -45,6 +47,10 @@ Wszystko jako usługi systemd (`enabled`), więc po restarcie VM wraca samo.
 sudo bash bootstrap.sh                     # pełny setup (auto-detekcja środowiska)
 sudo bash bootstrap.sh --check             # plan działania, nic nie zmienia
 sudo bash bootstrap.sh --fps 120 --resolution 2560x1440   # tryb startowy
+sudo bash bootstrap.sh --desktop auto      # + pulpit Wayland (Hyprland/sway) i Material You
+sudo bash bootstrap.sh --desktop sway --hdr                        # wymuś sway, żądaj 10-bit
+sudo bash bootstrap.sh --theme-seed '#2E7D6B' --theme-mode light   # paleta i jasność motywu
+sudo bash bootstrap.sh --wallpaper ~/tapeta.jpg                    # własna tapeta
 sudo bash bootstrap.sh --with-xonotic      # + darmowa gra testowa (Xonotic)
 sudo bash bootstrap.sh --no-opencode       # bez agenta AI
 sudo bash bootstrap.sh --skip-driver       # nie ruszaj sterownika GPU
@@ -52,11 +58,27 @@ sudo bash bootstrap.sh --with-benchmarks   # + GravityMark (Vulkan RT, ~190 MB)
 sudo TS_AUTHKEY=tskey-auth-... bash bootstrap.sh   # Tailscale bez przeglądarki
 ```
 
-Zawsze najpierw `--check` — pokazuje dystrybucję, profil, wybrany asset Sunshine
-i **czego brakuje** (np. `/dev/uinput` w kontenerze) bez zmieniania systemu.
+Zawsze najpierw `--check` — pokazuje dystrybucję, profil, wybrany asset Sunshine,
+kompozytor i **czego brakuje** (np. `/dev/uinput` w kontenerze) bez zmieniania systemu.
 
 Po instalacji OpenCode wymaga jednorazowego logowania: `opencode auth login`
 (albo zmienne `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`). Uruchomienie: `opencode` w katalogu projektu.
+
+## Pulpit Wayland + Material You (opcjonalnie)
+
+`--desktop` zamienia headless Xorg na pulpit Wayland dla użytkownika `streamhost`
+(sway nie startuje jako root). Szczegóły, tabela dystrybucji i troubleshooting:
+**[docs/DESKTOP.md](docs/DESKTOP.md)**.
+
+- **Hyprland** tam, gdzie jest w repo (Arch, Fedora, openSUSE, Debian 13+),
+  **sway** jako fallback (Ubuntu 22.04/24.04, Debian 12) — `--desktop auto` wybiera sam.
+- Motyw: paleta w OKLCH z koloru nasiona (domyślnie fiolet Material `#6750A4`),
+  kontrast WCAG AA sprawdzany self-testem, tapeta-gradient PNG bez ImageMagick,
+  Waybar, wofi, foot, GTK, powiadomienia mako.
+- Streaming: Sunshine działa jako `streamhost`, `capture = wlr`, a `stream-mode.sh`
+  ustawia wirtualne wyjście na **2× FPS klienta** (120 fps → 240 Hz).
+- HDR jest **warunkowy**: Hyprland dostaje `bitdepth 10`, ale przy braku wsparcia
+  skrypt głośno ostrzega i strumień leci SDR. X11 i sway zawsze SDR.
 
 ## Benchmarki (opcjonalnie)
 
@@ -82,6 +104,7 @@ Szczegóły: [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md).
   Sunshine zweryfikowany na żywo, instalacja nieprzetestowana na sprzęcie.
 - Kontenery (Docker/LXC): działa best-effort — pełny streaming wymaga
   `--device /dev/dri --device /dev/uinput --device /dev/net/tun --cap-add NET_ADMIN`.
+  Wariant Wayland w kontenerze: `--desktop auto` (zob. [docs/CONTAINER.md](docs/CONTAINER.md)).
 - **Publiczne UDP nie jest potrzebne** — cały ruch idzie przez Tailscale (hole punching albo DERP).
 - Dla Moonlighta poza LAN: Tailscale na kliencie (PC/Android/iOS).
 
@@ -110,7 +133,12 @@ Alternatywa: zainstalować `nvidia-driver-590` i użyć najnowszego Sunshine.
   wszędzie jest AppImage. Debian 12 (bookworm) nie ma deba w najnowszych release'ach —
   skrypt cofa się do `v2025.122.141614`.
 - **Input**: wymaga `/dev/uinput`; jeśli kernel go nie ma (`modprobe uinput`), wirtualny pad nie powstanie.
-- Brak wsparcia dla HDR/AV1 na kartach bez tych enkoderów (A4000: H.264/HEVC).
+- **HDR**: na Linuksie warunkowy — X11 headless i sway zawsze SDR; Hyprland
+  dostaje 10-bit, ale HDR zależy też od klienta i capture `wlr`. Opcje HDR
+  w Sunshine są w pełni obsługiwane na Windows.
+- **Hyprland**: brak w repo Ubuntu 22.04/24.04 i Debiana 12 — `--desktop auto`
+  wybiera tam sway. Wymuszenie Hyprlanda kończy się czytelnym błędem.
+- Brak wsparcia dla AV1 na kartach bez tego enkodera (A4000: H.264/HEVC).
 
 ## Zmierzone wyniki (RTX A4000, VM w Oslo)
 
@@ -137,15 +165,20 @@ AGENTS.md                 # zasady dla agentów AI: dostęp do GitHuba, tożsamo
 docs/MEASUREMENTS.md      # pomiary RTX A4000 / Oslo — RTT, NVENC, VRAM, E2E
 docs/GPU-UPGRADE.md       # 4090 / 5090 / L40S pod 4K RT/PT + ceny gpu.ai
 docs/TROUBLESHOOTING.md   # typowe awarie i fixy
+docs/DESKTOP.md           # pulpit Wayland: Hyprland/sway, Material You, HDR, start/stop
+docs/CONTAINER.md         # Docker/LXC: urządzenia, LXC cgroups, wariant Wayland
 docs/ROADMAP-NONVM.md     # plan: 5 dystrybucji, GUI, 120 fps, HDR (z weryfikacją źródeł)
-scripts/verify.sh         # diagnostyka hosta
+scripts/verify.sh         # diagnostyka hosta (Xorg albo Wayland)
 scripts/pair-client.sh    # parowanie PIN-em przez API Sunshine
 scripts/measure-rtt.py    # RTT/jitter UDP-NTP
 scripts/vram-fill.py      # test VRAM do maksimum
-scripts/stream-mode.sh    # rozdzielczość/FPS dopasowana do klienta (prep-cmd Sunshine)
+scripts/stream-mode.sh    # rozdzielczość/FPS dopasowana do klienta (xrandr/Hyprland/sway)
+scripts/streamhost-session # sesja Wayland: kompozytor headless, D-Bus, audio, pasek
+scripts/theme-material.py # paleta Material You (OKLCH), tapeta PNG, configi
 scripts/ai-commit.sh      # commit z tożsamością modelu AI + współautorami
 scripts/ai-identity.sh    # detekcja modelu, trailerery, lista .ai-agents
 scripts/lint.sh           # lokalny lint
+Dockerfile                # obraz kontenera (Xorg albo --desktop auto)
 ```
 
 ## Rozwiązywanie problemów
@@ -158,9 +191,11 @@ scripts/lint.sh           # lokalny lint
 |---|---|
 | `scripts/measure-rtt.py` | RTT/jitter UDP-NTP do wybranych celów (ICMP bywa blokowany) |
 | `scripts/vram-fill.py` | test alokacji VRAM do maksimum (wymaga `cupy-cuda12x`) |
-| `scripts/stream-mode.sh` | ustawia tryb wyjścia wg `SUNSHINE_CLIENT_WIDTH/HEIGHT/FPS` |
+| `scripts/stream-mode.sh` | ustawia tryb wyjścia wg `SUNSHINE_CLIENT_WIDTH/HEIGHT/FPS` (X11, Hyprland, sway) |
+| `scripts/streamhost-session` | startuje headless kompozytor Wayland + D-Bus, audio, Waybar |
+| `scripts/theme-material.py` | generuje paletę Material You i tapetę PNG (`--check` = self-test kontrastu) |
 | `scripts/pair-client.sh` | parowanie klienta PIN-em przez API Sunshine |
-| `scripts/verify.sh` | szybka diagnostyka hosta (X, GL, NVENC, porty, Tailscale) |
+| `scripts/verify.sh` | szybka diagnostyka hosta (X/Wayland, GL, NVENC, porty, Tailscale) |
 | `scripts/ai-commit.sh` | commit z tożsamością modelu AI + współautorami z `.ai-agents` |
 | `scripts/ai-identity.sh` | detekcja modelu, trailerery, zarządzanie listą współautorów |
 | `scripts/lint.sh` | lokalny lint: `bash -n`, `shellcheck`, `py_compile` |

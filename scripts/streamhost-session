@@ -1,0 +1,333 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  streamhost-session — sesja Wayland dla streamingu (headless)
+# =============================================================================
+#  Uruchamia kompozytor (Hyprland albo sway) bez fizycznego monitora:
+#    * Hyprland: wirtualne wyjście tworzone przez `hyprctl output create headless`
+#    * sway:     backend wlroots `headless` (WLR_BACKENDS=headless)
+#  Następnie ustawia tryb (rozdzielczość/odświeżanie), tapetę, pasek Waybar,
+#  powiadomienia i sesyjny D-Bus + PipeWire (jeśli są zainstalowane).
+#
+#  Skrypt jest uruchamiany jako użytkownik `streamhost` (sway odmawia startu
+#  jako root), przez systemd albo przez streamhost-start.sh w kontenerze.
+#
+#  Użycie:
+#    streamhost-session [--compositor hyprland|sway|auto] [--config PLIK]
+#
+#  Plik /etc/streamhost/session.conf (generowany przez bootstrap.sh):
+#    COMPOSITOR=hyprland
+#    MODE=1920x1080
+#    REFRESH=120
+#    HDR=0
+#    WALLPAPER=/home/streamhost/.config/streamhost-theme/wallpaper.png
+# =============================================================================
+set -Eeuo pipefail
+
+CONF=/etc/streamhost/session.conf
+ARG_COMP=""
+ARG_CONF=""
+
+usage() {
+  sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --compositor) ARG_COMP="${2:-}"; shift 2 ;;
+    --compositor=*) ARG_COMP="${1#*=}"; shift ;;
+    --config)     ARG_CONF="${2:-}"; shift 2 ;;
+    --config=*)   ARG_CONF="${1#*=}"; shift ;;
+    -h|--help)    usage; exit 0 ;;
+    *) echo "Nieznany argument: $1 (użyj --help)" >&2; exit 2 ;;
+  esac
+done
+
+[ -n "$ARG_CONF" ] && CONF="$ARG_CONF"
+# shellcheck disable=SC1090
+[ -r "$CONF" ] && . "$CONF"
+
+COMPOSITOR="${ARG_COMP:-${COMPOSITOR:-auto}}"
+MODE="${MODE:-1920x1080}"
+REFRESH="${REFRESH:-120}"
+HDR="${HDR:-0}"
+RUNDIR="${XDG_RUNTIME_DIR:-/run/streamhost}"
+HOME="${HOME:-/home/streamhost}"
+WALLPAPER="${WALLPAPER:-$HOME/.config/streamhost-theme/wallpaper.png}"
+LOG="$RUNDIR/session.log"
+
+mkdir -p "$RUNDIR" 2>/dev/null || true
+export XDG_RUNTIME_DIR="$RUNDIR"
+export HOME
+export XDG_SESSION_TYPE=wayland
+# Katalog domowy bywa jedynym miejscem, do którego user ma prawo wejść;
+# start z cwd roota (np. przez runuser) kończy się błędem sway: chdir.
+cd "$HOME" 2>/dev/null || cd /
+
+msg() { printf '[session %s] %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$LOG" >&2; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# Dwie sesje na tym samym runtime dir = dwa kompozytory walczące o to samo wyjście.
+# Uwaga: wszystkie procesy potomne uruchamiamy z zamkniętym fd 9 (9>&-), inaczej
+# pipewire/dbus-daemon odziedziczą blokadę i po restarcie sesji lock zostanie zajęty.
+if have flock; then
+  exec 9>"$RUNDIR/session.lock"
+  if ! flock -n 9; then
+    live_pid=""
+    [ -r "$RUNDIR/session.pid" ] && live_pid="$(cat "$RUNDIR/session.pid" 2>/dev/null || true)"
+    if [ -n "$live_pid" ] && kill -0 "$live_pid" 2>/dev/null; then
+      msg "inna sesja już działa (pid $live_pid)"; exit 0
+    fi
+    msg "osierocony session.lock (brak żywej sesji) — przejmuję"
+    rm -f "$RUNDIR/session.lock"
+    exec 9>"$RUNDIR/session.lock"
+    flock -n 9 || { msg "nie udało się przejąć session.lock"; exit 1; }
+  fi
+  printf '%s\n' "$$" > "$RUNDIR/session.pid"
+  # Po awarii (SIGKILL) zostają martwe sockety i katalogi instancji. Bez tego
+  # sway/Hyprland wybierają wayland-2, a my podłączamy się do nieżywego socketu.
+  rm -f "$RUNDIR"/sway-ipc.*.sock "$RUNDIR"/wayland-* 2>/dev/null || true
+  rm -rf "$RUNDIR"/hypr/*/ 2>/dev/null || true
+  # sieroty po zabitej sesji (dedykowany user, więc nie ruszamy innych userów)
+  for b in waybar swaybg mako; do pkill -u "$(id -u)" -x "$b" 2>/dev/null || true; done
+  pkill -u "$(id -u)" -x sway     2>/dev/null || true
+  pkill -u "$(id -u)" -x Hyprland 2>/dev/null || true
+fi
+
+case "$COMPOSITOR" in
+  auto)
+    if have Hyprland;        then COMPOSITOR=hyprland
+    elif have sway;          then COMPOSITOR=sway
+    else msg "brak Hyprland i sway — zainstaluj kompozytor"; exit 1
+    fi ;;
+  Hyprland|hyprland) COMPOSITOR=hyprland ;;
+  Sway|sway)         COMPOSITOR=sway ;;
+  *) msg "nieznany kompozytor: $COMPOSITOR (dozwolone: hyprland, sway, auto)"; exit 2 ;;
+esac
+
+if [ "$COMPOSITOR" = hyprland ] && ! have Hyprland; then
+  msg "wybrano Hyprland, ale nie ma go w PATH"; exit 1
+fi
+if [ "$COMPOSITOR" = sway ] && ! have sway; then
+  msg "wybrano sway, ale nie ma go w PATH"; exit 1
+fi
+
+msg "start: kompozytor=$COMPOSITOR tryb=${MODE}@${REFRESH} HDR=$HDR uid=$(id -u)"
+
+# --- sesyjny D-Bus (potrzebny m.in. portalom i części aplikacji) -------------
+DBUS_PID=""
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && have dbus-daemon; then
+  # demony poprzedniej sesji trzymają stary, skasowany socket — ubij te z naszego runtime
+  pkill -u "$(id -u)" -f "dbus-daemon.*unix:path=$RUNDIR/bus" 2>/dev/null || true
+  pkill -u "$(id -u)" -f "dbus-daemon.*$RUNDIR/at-spi"     2>/dev/null || true
+  rm -f "$RUNDIR/bus"
+  if dbus_out="$(dbus-daemon --session --address="unix:path=$RUNDIR/bus" \
+        --fork --print-address --print-pid 9>&- 2>>"$LOG")"; then
+    DBUS_SESSION_BUS_ADDRESS="$(printf '%s\n' "$dbus_out" | head -1)"
+    DBUS_PID="$(printf '%s\n' "$dbus_out" | tail -1)"
+    export DBUS_SESSION_BUS_ADDRESS
+    msg "dbus: $DBUS_SESSION_BUS_ADDRESS (pid $DBUS_PID)"
+  else
+    msg "dbus: nie udało się uruchomić (aplikacje bez portali nadal zadziałają)"
+    unset DBUS_SESSION_BUS_ADDRESS
+  fi
+fi
+
+# --- audio: PipeWire w sesji użytkownika (jeśli jest) -----------------------
+if have pipewire && have pipewire-pulse; then
+  pgrep -u "$(id -u)" -x pipewire       >/dev/null 2>&1 || { pipewire       >>"$LOG" 2>&1 & } 9>&-
+  have wireplumber && { pgrep -u "$(id -u)" -x wireplumber >/dev/null 2>&1 || { wireplumber >>"$LOG" 2>&1 & } 9>&-; }
+  pgrep -u "$(id -u)" -x pipewire-pulse >/dev/null 2>&1 || { pipewire-pulse >>"$LOG" 2>&1 & } 9>&-
+  export PULSE_SERVER="unix:$RUNDIR/pulse/native"
+  for _ in $(seq 1 50); do pactl info >/dev/null 2>&1 && break; sleep 0.2; done
+  if pactl info >/dev/null 2>&1; then
+    pactl load-module module-null-sink sink_name=virtual_speaker \
+      sink_properties=device.description=VirtualSpeaker format=s16le rate=48000 channels=2 \
+      >/dev/null 2>&1 || true
+    pactl set-default-sink virtual_speaker >/dev/null 2>&1 || true
+    msg "audio: PipeWire + virtual_speaker"
+  else
+    msg "audio: PipeWire nie odpowiada — sprawdź $LOG"
+  fi
+elif [ -S /run/pulse/native ]; then
+  export PULSE_SERVER="unix:/run/pulse/native"
+  msg "audio: systemowy PulseAudio"
+fi
+
+# --- kompozytor -------------------------------------------------------------
+COMP_PID=""
+SESSION_DISPLAY=""
+
+start_hyprland() {
+  export XDG_CURRENT_DESKTOP=Hyprland
+  export HYPRLAND_LOG_WLR=1
+  export HYPRLAND_NO_SD_NOTIFY=1
+  local args=(-c "$HOME/.config/hypr/hyprland.conf")
+  # Hyprland blokuje roota; flaga istnieje właśnie dla takich setupów
+  [ "$(id -u)" -eq 0 ] && args+=(--i-am-really-stupid)
+  Hyprland "${args[@]}" >>"$LOG" 2>&1 9>&- &
+  COMP_PID=$!
+
+  local sig=""
+  for _ in $(seq 1 100); do
+    sig="$(ls -d "$RUNDIR"/hypr/*/ 2>/dev/null | head -1 || true)"
+    [ -n "$sig" ] && break
+    kill -0 "$COMP_PID" 2>/dev/null || break
+    sleep 0.1
+  done
+  [ -n "$sig" ] || { msg "Hyprland nie utworzył instancji — patrz $LOG"; return 1; }
+  local sig_name
+  sig_name="$(basename "$sig")"
+  export HYPRLAND_INSTANCE_SIGNATURE="$sig_name"
+
+  for _ in $(seq 1 60); do hyprctl monitors -j >/dev/null 2>&1 && break; sleep 0.2; done
+  hyprctl monitors -j >/dev/null 2>&1 || { msg "hyprctl nie odpowiada"; return 1; }
+
+  local count
+  count="$(hyprctl monitors -j 2>/dev/null | python3 -c 'import json,sys;print(len(json.load(sys.stdin)))' 2>/dev/null || echo 0)"
+  if [ "${count:-0}" -eq 0 ]; then
+    hyprctl output create headless HEADLESS-1 >/dev/null 2>&1 \
+      || hyprctl output create headless >/dev/null 2>&1 \
+      || msg "hyprctl output create headless nie powiodło się"
+    for _ in $(seq 1 30); do
+      count="$(hyprctl monitors -j 2>/dev/null | python3 -c 'import json,sys;print(len(json.load(sys.stdin)))' 2>/dev/null || echo 0)"
+      [ "${count:-0}" -gt 0 ] && break
+      sleep 0.2
+    done
+  fi
+  [ "${count:-0}" -gt 0 ] || { msg "Hyprland nie ma żadnego wyjścia"; return 1; }
+
+  local name
+  name="$(hyprctl monitors -j | python3 -c \
+    'import json,sys; m=json.load(sys.stdin); print(m[0]["name"])' 2>/dev/null || echo HEADLESS-1)"
+  SESSION_DISPLAY="$name"
+
+  # Monitor reguła: name,rozdzielczość@Hz,pozycja,skala[,bitdepth,10]
+  local rule="$name,${MODE}@${REFRESH},0x0,1" hdr_note=""
+  if [ "$HDR" = 1 ]; then
+    rule="$rule,bitdepth,10"
+    hdr_note=" (HDR: bitdepth 10)"
+  fi
+  if hyprctl keyword monitor "$rule" >/dev/null 2>&1; then
+    msg "Hyprland: $name -> ${MODE}@${REFRESH}${hdr_note}"
+  else
+    msg "Hyprland: nie udało się ustawić trybu ${MODE}@${REFRESH} (reguła monitor)"
+  fi
+}
+
+start_sway() {
+  export XDG_CURRENT_DESKTOP=sway
+  export WLR_BACKENDS=headless
+  export WLR_LIBINPUT_NO_DEVICES=1
+  export WLR_RENDERER_ALLOW_SOFTWARE=1
+  # sway 1.7+ odmawia startu z własnościowym NVIDIA bez tej flagi
+  sway --unsupported-gpu -c "$HOME/.config/sway/config" >>"$LOG" 2>&1 9>&- &
+  COMP_PID=$!
+
+  local sock=""
+  for _ in $(seq 1 100); do
+    sock="$(ls "$RUNDIR"/sway-ipc.*.sock 2>/dev/null | head -1 || true)"
+    [ -n "$sock" ] && break
+    kill -0 "$COMP_PID" 2>/dev/null || break
+    sleep 0.1
+  done
+  [ -n "$sock" ] || { msg "sway nie utworzył socketu IPC — patrz $LOG"; return 1; }
+  export SWAYSOCK="$sock"
+
+  for _ in $(seq 1 60); do swaymsg -t get_version >/dev/null 2>&1 && break; sleep 0.2; done
+  swaymsg -t get_version >/dev/null 2>&1 || { msg "swaymsg nie odpowiada"; return 1; }
+
+  local name
+  name="$(swaymsg -t get_outputs -r 2>/dev/null | python3 -c \
+    'import json,sys; o=json.load(sys.stdin); print(o[0]["name"] if o else "HEADLESS-1")' 2>/dev/null || echo HEADLESS-1)"
+  SESSION_DISPLAY="$name"
+
+  if swaymsg output "$name" resolution "${MODE}@${REFRESH}Hz" >/dev/null 2>&1; then
+    msg "sway: $name -> ${MODE}@${REFRESH}"
+  else
+    swaymsg output "$name" mode --custom "${MODE}@${REFRESH}Hz" >/dev/null 2>&1 \
+      && msg "sway: $name -> ${MODE}@${REFRESH} (custom)" \
+      || msg "sway: nie udało się ustawić trybu ${MODE}@${REFRESH}"
+  fi
+}
+
+case "$COMPOSITOR" in
+  hyprland) start_hyprland || true ;;
+  sway)     start_sway || true ;;
+esac
+
+[ -n "$COMP_PID" ] || { msg "kompozytor nie wystartował"; exit 1; }
+
+# --- wyjście Wayland: nazwa socketu ----------------------------------------
+# Najpierw pytamy sam kompozytor (jego environ), dopiero potem skanujemy katalog —
+# dzięki temu nie pomylimy wayland-1 z socketem innej sesji.
+if [ -n "$COMP_PID" ] && [ -r "/proc/$COMP_PID/environ" ]; then
+  SESSION_DISPLAY="$(tr '\0' '\n' < "/proc/$COMP_PID/environ" \
+    | awk -F= '$1=="WAYLAND_DISPLAY"{print $2; exit}')"
+fi
+if [ -z "$SESSION_DISPLAY" ]; then
+  for _ in $(seq 1 50); do
+    for f in "$RUNDIR"/wayland-*; do
+      [ -S "$f" ] || continue
+      SESSION_DISPLAY="${f##*/}"
+      break 2
+    done
+    sleep 0.1
+  done
+fi
+if [ -z "$SESSION_DISPLAY" ]; then
+  msg "brak socketu Wayland w $RUNDIR — klient nie połączy się"
+else
+  export WAYLAND_DISPLAY="$SESSION_DISPLAY"
+  printf '%s\n' "$SESSION_DISPLAY" > "$RUNDIR/wayland.display"
+  msg "Wayland: WAYLAND_DISPLAY=$SESSION_DISPLAY"
+fi
+
+# session.env czytają usługi Sunshine (systemd EnvironmentFile) i start/stop
+{
+  printf 'XDG_RUNTIME_DIR=%s\n'        "$RUNDIR"
+  printf 'WAYLAND_DISPLAY=%s\n'        "${WAYLAND_DISPLAY:-wayland-1}"
+  printf 'XDG_SESSION_TYPE=wayland\n'
+  printf 'XDG_CURRENT_DESKTOP=%s\n'    "$XDG_CURRENT_DESKTOP"
+  printf 'COMPOSITOR=%s\n'             "$COMPOSITOR"
+  [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && printf 'HYPRLAND_INSTANCE_SIGNATURE=%s\n' "$HYPRLAND_INSTANCE_SIGNATURE"
+  [ -n "${SWAYSOCK:-}" ]                   && printf 'SWAYSOCK=%s\n' "$SWAYSOCK"
+  [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]   && printf 'DBUS_SESSION_BUS_ADDRESS=%s\n' "$DBUS_SESSION_BUS_ADDRESS"
+  [ -n "${PULSE_SERVER:-}" ]               && printf 'PULSE_SERVER=%s\n' "$PULSE_SERVER"
+} > "$RUNDIR/session.env"
+
+# --- pulpit: tapeta, pasek, powiadomienia -----------------------------------
+start_bg() {
+  local bin="$1"; shift
+  have "$bin" || return 0
+  "$bin" "$@" >>"$LOG" 2>&1 9>&- &
+}
+
+if [ "$COMPOSITOR" = sway ] && [ -f "$WALLPAPER" ]; then
+  # swaybg działa też na Hyprlandzie (layer-shell), więc jest wspólny
+  start_bg swaybg -i "$WALLPAPER" -m fill
+elif [ -f "$WALLPAPER" ]; then
+  start_bg swaybg -i "$WALLPAPER" -m fill
+fi
+
+[ -f "$HOME/.config/waybar/config" ] && start_bg waybar
+start_bg mako
+
+cleanup() {
+  trap - TERM INT EXIT
+  msg "zatrzymywanie sesji"
+  [ -n "$COMP_PID" ] && kill "$COMP_PID" 2>/dev/null || true
+  # dzieci kompozytora (waybar, swaybg, mako) giną razem z sesją
+  pkill -u "$(id -u)" -x waybar 2>/dev/null || true
+  pkill -u "$(id -u)" -x swaybg 2>/dev/null || true
+  pkill -u "$(id -u)" -x mako 2>/dev/null || true
+  [ -n "${DBUS_PID:-}" ] && kill "$DBUS_PID" 2>/dev/null || true
+  pkill -u "$(id -u)" -f "$RUNDIR/at-spi" 2>/dev/null || true
+  rm -f "$RUNDIR/session.env" "$RUNDIR/wayland.display" "$RUNDIR/session.pid" 2>/dev/null || true
+  rm -f "$RUNDIR"/sway-ipc.*.sock "$RUNDIR"/wayland-* 2>/dev/null || true
+  rm -rf "$RUNDIR"/hypr/*/ 2>/dev/null || true
+}
+trap cleanup TERM INT EXIT
+
+msg "sesja gotowa (pid kompozytora $COMP_PID)"
+wait "$COMP_PID" || true
+msg "kompozytor zakończył pracę"

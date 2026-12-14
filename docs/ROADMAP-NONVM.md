@@ -104,13 +104,13 @@ Stack, który to daje:
 | Element | Rola |
 |---|---|
 | `hyprland` | kompozytor (Wayland, headless backend — F4) |
-| `hyprpaper` | tapeta (źródło kolorów) |
-| `matugen` | generuje paletę Material You z tapety (to jest „Monet") |
-| `hyprpanel` lub `waybar` | pasek w stylu Material 3 |
+| `hyprpaper` / `swaybg` | tapeta (źródło kolorów) |
+| `theme-material.py` (własny) | paleta Material You z koloru nasiona w OKLCH + tapeta PNG; **zamiast `matugen`**, bo matugen to dodatkowa zależność z AUR/repo, a generator w repo nie wymaga niczego poza Pythonem 3 |
+| `waybar` | pasek w stylu Material 3 |
 | `adw-gtk3` + `libadwaita` | spójny wygląd apek GTK |
-| `wofi` / `rofi-wayland` | launcher |
+| `wofi` / `fuzzel` | launcher |
 
-Fallback dla Ubuntu LTS (F10): **sway** (jest wszędzie) + `waybar` + `matugen`.
+Fallback dla Ubuntu LTS (F10): **sway** (jest wszędzie) + `waybar` + ten sam generator palety.
 Ten sam wygląd, inny kompozytor — Sunshine łapie oba przez `wlr`.
 
 ### 3.4 120 fps i dynamiczna rozdzielczość (faza 3)
@@ -136,11 +136,33 @@ Uczciwie: **nie da się obiecać**. Plan:
 
 ---
 
-## 4. Decyzje do potwierdzenia
+## 4. Decyzje (podjęte 2026-12-14)
 
-1. **Pięć dystrybucji** = Ubuntu, Debian, Fedora, Arch, openSUSE? (tak zakładam)
-2. **Hyprland na Ubuntu 24.04**: (a) sway jako fallback, (b) kompilacja Hyprland ze źródeł,
-   (c) tylko profile gdzie jest pakiet. Rekomendacja: **(a)**.
-3. **Kontener**: pełny streaming wymaga `--device /dev/uinput --device /dev/net/tun --device /dev/dri`.
-   Czy dopisać gotową komendę `docker run` do dokumentacji? Rekomendacja: **tak**.
-4. **HDR**: akceptujemy „warunkowy + fallback do SDR"? Rekomendacja: **tak**.
+1. **Pięć dystrybucji** = Ubuntu, Debian, Fedora, Arch, openSUSE ✅
+2. **Hyprland na Ubuntu 24.04**: **(a) sway jako fallback** ✅
+3. **Kontener**: gotowa komenda `docker run` w [docs/CONTAINER.md](CONTAINER.md) ✅
+4. **HDR**: „warunkowy + fallback do SDR" ✅
+
+## 5. Stan realizacji
+
+| Faza | Stan | Commit / pliki |
+|---|---|---|
+| 1 — szybkość, 5 dystrybucji, kontener | ✅ zrobione | `0e1ddaf`, `scripts/stream-mode.sh`, `docs/ROADMAP-NONVM.md` |
+| 2 — GUI Wayland + Material You | ✅ zrobione | `scripts/theme-material.py`, `scripts/streamhost-session`, `bootstrap.sh --desktop`, `docs/DESKTOP.md` |
+| 3 — 120 fps / dynamiczna rozdzielczość | ✅ X11 + Hyprland + sway | `scripts/stream-mode.sh` (2× FPS przy `wlr`) |
+| 4 — HDR | ⚠️ warunkowo | Hyprland `bitdepth 10`; X11/sway = SDR z ostrzeżeniem |
+
+### Fakty z testów runtime (2026-12-14, kontener Ubuntu 22.04)
+
+- **sway 1.7 odmawia startu jako root**: `Unable to drop root (we shouldn't be able
+  to restore it after setuid), refusing to start`. Nie ma env-override — dlatego
+  cała sesja działa jako użytkownik `streamhost`, a nie root.
+- sway headless działa bez fizycznego monitora:
+  `WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER_ALLOW_SOFTWARE=1`.
+- Na testowym sway działały tryby 1920×1080@120/144/240, 2560×1440@240,
+  3840×2160@120/144, a `grim` (ta sama droga co capture `wlr`) przechwytywał klatki.
+- `hyprctl output create headless` jest oficjalną drogą Hyprlanda; backends
+  headless jest `REQUEST_MANDATORY` w aquamarine (F4).
+- **Czego nie dało się przetestować tutaj**: Hyprland (brak pakietu na Ubuntu 22.04)
+  i dystrybucje Fedora/Arch/openSUSE (brak maszyn). Te ścieżki są zweryfikowane
+  składniowo i przez resolver pakietów, nie end-to-end.

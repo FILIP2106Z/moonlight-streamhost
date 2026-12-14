@@ -1,32 +1,95 @@
 #!/usr/bin/env bash
-# Szybka diagnostyka hosta streamingu.
+# Szybka diagnostyka hosta streamingu (Xorg headless albo Wayland).
 set -uo pipefail
 sec() { printf '\n=== %s ===\n' "$*"; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# Tryb pracy: session.conf tworzy bootstrap tylko dla Waylanda
+MODE=xorg
+COMPOSITOR=""
+SESSION_CONF=/etc/streamhost/session.conf
+if [ -r "$SESSION_CONF" ]; then
+  # shellcheck disable=SC1090
+  . "$SESSION_CONF"
+  MODE=wayland
+fi
+if [ "$MODE" = wayland ]; then
+  SUN_USER=streamhost
+  SUN_HOME=/home/streamhost
+  RUNDIR=/run/streamhost
+else
+  SUN_USER=root
+  SUN_HOME=/root
+  RUNDIR=/run/user/0
+fi
+
+sec "Tryb"
+printf 'wyświetlanie: %s%s\n' "$MODE" "${COMPOSITOR:+ ($COMPOSITOR)}"
+printf 'użytkownik  : %s\n' "$SUN_USER"
 
 sec "GPU"
 nvidia-smi --query-gpu=name,driver_version,memory.used,memory.total --format=csv 2>/dev/null || lspci | grep -Ei 'vga|3d'
 
 sec "Usługi"
-systemctl is-active xorg-headless openbox pulseaudio-system sunshine tailscaled 2>&1
+if [ -d /run/systemd/system ]; then
+  if [ "$MODE" = wayland ]; then
+    systemctl is-active streamhost-compositor sunshine tailscaled 2>&1
+  else
+    systemctl is-active xorg-headless openbox pulseaudio-system sunshine tailscaled 2>&1
+  fi
+else
+  for p in sunshine tailscaled; do
+    printf '%-22s %s\n' "$p" "$(pgrep -x "$p" >/dev/null && echo active || echo inactive)"
+  done
+  if [ "$MODE" = wayland ]; then
+    printf '%-22s %s\n' "streamhost-session" "$(pgrep -u "$SUN_USER" -f streamhost-session >/dev/null && echo active || echo inactive)"
+  else
+    printf '%-22s %s\n' "Xorg :0" "$([ -e /tmp/.X11-unix/X0 ] && echo active || echo inactive)"
+  fi
+fi
 
-sec "X / OpenGL"
-DISPLAY=:0 xdpyinfo 2>&1 | grep -E 'dimensions|depth of root'
-DISPLAY=:0 glxinfo -B 2>/dev/null | grep -E 'OpenGL renderer|OpenGL version'
+if [ "$MODE" = wayland ]; then
+  sec "Wayland"
+  if [ -r "$RUNDIR/session.env" ]; then
+    # shellcheck disable=SC1090
+    . "$RUNDIR/session.env"
+    printf 'WAYLAND_DISPLAY=%s\n' "${WAYLAND_DISPLAY:-?}"
+    if [ "$COMPOSITOR" = hyprland ] && have hyprctl; then
+      runuser -u "$SUN_USER" -- env XDG_RUNTIME_DIR="$RUNDIR" HYPRLAND_INSTANCE_SIGNATURE="${HYPRLAND_INSTANCE_SIGNATURE:-}" hyprctl monitors 2>&1 | head -6
+    elif [ "$COMPOSITOR" = sway ] && have swaymsg; then
+      runuser -u "$SUN_USER" -- env XDG_RUNTIME_DIR="$RUNDIR" SWAYSOCK="${SWAYSOCK:-}" swaymsg -t get_outputs -r 2>/dev/null \
+        | python3 -c 'import json,sys; [print(o["name"], "%sx%s@%s" % (o["current_mode"]["width"], o["current_mode"]["height"], o["current_mode"]["refresh"]//1000)) for o in json.load(sys.stdin)]' 2>/dev/null
+    fi
+  else
+    echo "brak $RUNDIR/session.env — sesja jeszcze nie wystartowała?"
+  fi
+else
+  sec "X / OpenGL"
+  DISPLAY=:0 xdpyinfo 2>&1 | grep -E 'dimensions|depth of root'
+  DISPLAY=:0 glxinfo -B 2>/dev/null | grep -E 'OpenGL renderer|OpenGL version'
+fi
 
 sec "Audio"
-PULSE_SERVER=unix:/run/pulse/native pactl info 2>&1 | grep -E 'Default Sink|Default Source'
+PULSE_SERVER="unix:${RUNDIR}/pulse/native" pactl info 2>&1 | grep -E 'Default Sink|Default Source' \
+  || { [ -S /run/pulse/native ] && PULSE_SERVER=unix:/run/pulse/native pactl info 2>&1 | grep -E 'Default Sink|Default Source'; }
 
 sec "Porty Sunshine"
 ss -tlnp 2>/dev/null | grep -E '4798|4799' || echo "brak nasłuchu!"
 
 sec "Tailscale"
-tailscale status 2>&1 | head -5
-tailscale ip -4 2>&1
+if have tailscale; then
+  tailscale status 2>&1 | head -5
+  tailscale ip -4 2>&1
+else
+  echo "brak tailscale"
+fi
 
 sec "Enkoder (log Sunshine)"
-grep -E 'Found .* encoder' /root/.config/sunshine/sunshine.log 2>/dev/null | tail -2 || echo "brak logu"
+grep -E 'Found .* encoder' "$SUN_HOME/.config/sunshine/sunshine.log" 2>/dev/null | tail -2 || echo "brak logu"
 
-sec "Test NVENC 5 s"
-ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=1920x1080:rate=60 -t 5 \
-  -c:v h264_nvenc -preset p4 -b:v 20M -y /tmp/verify-nvenc.mp4 2>&1 | tail -2 \
-  && echo "NVENC OK ($(du -h /tmp/verify-nvenc.mp4 | cut -f1))" || echo "NVENC FAIL"
+if [ "${GPU_VENDOR:-nvidia}" = nvidia ] || nvidia-smi >/dev/null 2>&1; then
+  sec "Test NVENC 5 s"
+  ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=1920x1080:rate=60 -t 5 \
+    -c:v h264_nvenc -preset p4 -b:v 20M -y /tmp/verify-nvenc.mp4 2>&1 | tail -2 \
+    && echo "NVENC OK ($(du -h /tmp/verify-nvenc.mp4 2>/dev/null | cut -f1))" || echo "NVENC FAIL"
+fi

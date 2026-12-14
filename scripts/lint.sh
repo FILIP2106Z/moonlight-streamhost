@@ -4,14 +4,19 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 echo "== bash -n =="
-for f in bootstrap.sh scripts/*.sh; do bash -n "$f"; echo "ok: $f"; done
+for f in bootstrap.sh scripts/*.sh scripts/streamhost-session; do
+  bash -n "$f"; echo "ok: $f"
+done
 
 echo "== shellcheck =="
 if command -v shellcheck >/dev/null; then
-  shellcheck -S warning bootstrap.sh scripts/*.sh && echo "ok: shellcheck"
+  shellcheck -S warning bootstrap.sh scripts/*.sh scripts/streamhost-session && echo "ok: shellcheck"
 else
   echo "shellcheck nie zainstalowany (apt install shellcheck) - pomijam"
 fi
 
 echo "== py_compile =="
-python3 -m py_compile scripts/measure-rtt.py scripts/vram-fill.py && echo "ok: python"
+python3 -m py_compile scripts/*.py && echo "ok: python"
+
+echo "== theme-material self-test =="
+python3 scripts/theme-material.py --check >/dev/null && echo "ok: palety (WCAG AA)"

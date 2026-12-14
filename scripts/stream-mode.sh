@@ -20,10 +20,23 @@
 # =============================================================================
 set -Eeuo pipefail
 
-STATE=/var/lib/streamhost/display-mode.state
-DEFAULT_MODE="${STREAM_DEFAULT_MODE:-1920x1080_60}"
+# Stan trzymamy w katalogu runtime sesji, żeby działał też jako user 'streamhost'
+# (Wayland); root na X11 dostaje ten sam plik przez /var/lib/streamhost.
+STATE="${STREAM_STATE:-${XDG_RUNTIME_DIR:-/var/lib/streamhost}/display-mode.state}"
+DEFAULT_MODE="${STREAM_DEFAULT_MODE:-}"
+# Tryb domyślny bierz z konfiguracji sesji (bootstrap zapisuje MODE/REFRESH),
+# chyba że ktoś podał STREAM_DEFAULT_MODE jawnie.
+if [ -z "$DEFAULT_MODE" ] && [ -r /etc/streamhost/session.conf ]; then
+  # shellcheck disable=SC1091
+  . /etc/streamhost/session.conf
+  if [ -n "${MODE:-}" ] && [ -n "${REFRESH:-}" ]; then
+    DEFAULT_MODE="${MODE}_${REFRESH}"
+  fi
+fi
+DEFAULT_MODE="${DEFAULT_MODE:-1920x1080_60}"
 
 msg() { printf '[stream-mode] %s\n' "$*"; }
+save_state() { printf '%s\n' "$1" > "$STATE" 2>/dev/null || true; }
 
 # --- modeline awaryjny, gdy w systemie nie ma 'cvt' (wartości z cvt -r) ------
 fallback_modeline() {
@@ -72,7 +85,7 @@ apply_x11() {
   if xrandr 2>/dev/null | awk -v o="$out" '$0 ~ o {f=1} f&&/^[^ ]/&&$0!~o{f=0} f' \
        | grep -qE "^[[:space:]]+${w}x${h}.*${fps}\.[0-9]+\*?"; then
     xrandr --output "$out" --mode "${w}x${h}" --rate "$fps" 2>/dev/null \
-      && { msg "X11: $out -> ${w}x${h}@${fps} (tryb istniał)"; echo "$out|${w}x${h}|$fps" > "$STATE"; return 0; }
+      && { msg "X11: $out -> ${w}x${h}@${fps} (tryb istniał)"; save_state "$out|${w}x${h}|$fps"; return 0; }
   fi
 
   # 2) dorób modeline i dodaj tryb
@@ -80,38 +93,72 @@ apply_x11() {
   ml="$(gen_modeline "$w" "$h" "$fps")" || { msg "nie umiem wyliczyć modeline dla ${w}x${h}@${fps}"; return 1; }
   name="$(printf '%s' "$ml" | sed -E 's/^"([^"]+)".*/\1/')"
   if ! xrandr 2>/dev/null | grep -q "^[[:space:]]*${name} "; then
+    # shellcheck disable=SC2086  # modeline musi rozpaść się na argumenty
     xrandr --newmode $ml 2>/dev/null || msg "newmode ${name}: już istnieje lub odrzucony"
     xrandr --addmode "$out" "$name" 2>/dev/null || true
   fi
   if xrandr --output "$out" --mode "$name" 2>/dev/null; then
     msg "X11: $out -> $name"
-    echo "$out|$name|$fps" > "$STATE"
+    save_state "$out|$name|$fps"
     return 0
   fi
   # 3) ostatnia szansa: zmiana rozdzielczości bez konkretnego odświeżania
   xrandr --output "$out" --mode "${w}x${h}" 2>/dev/null \
-    && { msg "X11: $out -> ${w}x${h} (bez gwarancji ${fps} Hz)"; echo "$out|${w}x${h}|" > "$STATE"; return 0; }
+    && { msg "X11: $out -> ${w}x${h} (bez gwarancji ${fps} Hz)"; save_state "$out|${w}x${h}|"; return 0; }
   msg "X11: nie udało się ustawić ${w}x${h}@${fps}"
   return 1
 }
 
-# --- Wayland (Hyprland) ------------------------------------------------------
-apply_wayland() {
+# --- Wayland: Hyprland i sway -------------------------------------------------
+# Przy capture "wlr" wyjście ma odświeżać ≥1.5× szybciej niż stream, więc
+# ustawiamy 2× FPS klienta. Oba kompozytory przyjmują tryb bez fizycznego EDID.
+apply_hyprland() {
   local w="$1" h="$2" fps="$3" out target
-  command -v hyprctl >/dev/null 2>&1 || { msg "brak hyprctl (nie-Hyprland)"; return 1; }
   out="$(hyprctl -j monitors 2>/dev/null | python3 -c \
         'import json,sys; m=json.load(sys.stdin); print(m[0]["name"] if m else "")' 2>/dev/null || true)"
   [ -n "$out" ] || { msg "Hyprland: brak monitora"; return 1; }
-  # 2x odświeżanie: capture "wlr" nie duplikuje klatek (docs Sunshine)
   target=$(( fps * 2 ))
   if hyprctl keyword monitor "${out},${w}x${h}@${target},auto,1" >/dev/null 2>&1; then
     msg "Hyprland: $out -> ${w}x${h}@${target} (stream ${fps} fps)"
-    echo "$out|${w}x${h}|$target" > "$STATE"
+    save_state "$out|${w}x${h}|$target"
     return 0
   fi
   hyprctl keyword monitor "${out},${w}x${h}@${fps},auto,1" >/dev/null 2>&1 \
-    && { msg "Hyprland: $out -> ${w}x${h}@${fps}"; echo "$out|${w}x${h}|$fps" > "$STATE"; return 0; }
+    && { msg "Hyprland: $out -> ${w}x${h}@${fps}"; save_state "$out|${w}x${h}|$fps"; return 0; }
   return 1
+}
+
+apply_sway() {
+  local w="$1" h="$2" fps="$3" out target
+  out="$(swaymsg -t get_outputs -r 2>/dev/null | python3 -c \
+        'import json,sys; o=json.load(sys.stdin); print(o[0]["name"] if o else "")' 2>/dev/null || true)"
+  [ -n "$out" ] || { msg "sway: brak wyjścia"; return 1; }
+  target=$(( fps * 2 ))
+  if swaymsg output "$out" resolution "${w}x${h}@${target}Hz" >/dev/null 2>&1; then
+    msg "sway: $out -> ${w}x${h}@${target} (stream ${fps} fps)"
+    save_state "$out|${w}x${h}|$target"
+    return 0
+  fi
+  if swaymsg output "$out" resolution "${w}x${h}@${fps}Hz" >/dev/null 2>&1; then
+    msg "sway: $out -> ${w}x${h}@${fps}"
+    save_state "$out|${w}x${h}|$fps"
+    return 0
+  fi
+  swaymsg output "$out" resolution "${w}x${h}" >/dev/null 2>&1 \
+    && { msg "sway: $out -> ${w}x${h} (bez gwarancji ${fps} Hz)"; save_state "$out|${w}x${h}|"; return 0; }
+  msg "sway: nie udało się ustawić ${w}x${h}@${fps}"
+  return 1
+}
+
+apply_wayland() {
+  if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && command -v hyprctl >/dev/null 2>&1; then
+    apply_hyprland "$1" "$2" "$3"
+  elif [ -n "${SWAYSOCK:-}" ] && command -v swaymsg >/dev/null 2>&1; then
+    apply_sway "$1" "$2" "$3"
+  else
+    msg "Wayland bez hyprctl/swaymsg — pomijam zmianę trybu (ustaw ręcznie)"
+    return 1
+  fi
 }
 
 # --- main --------------------------------------------------------------------
@@ -119,10 +166,17 @@ if [ "${1:-}" = "--reset" ]; then
   if [ -f "$STATE" ]; then
     IFS='|' read -r out _mode _ < "$STATE" || true
     rm -f "$STATE"
+    DEF_W="${DEFAULT_MODE%%x*}"
+    DEF_REST="${DEFAULT_MODE#*x}"          # np. 1080_60
+    DEF_H="${DEF_REST%%_*}"
+    DEF_FPS="${DEF_REST#*_}"
+    [ "$DEF_FPS" = "$DEF_REST" ] && DEF_FPS=60
     if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && command -v hyprctl >/dev/null 2>&1; then
-      hyprctl keyword monitor "${out},${DEFAULT_MODE//_/@},auto,1" >/dev/null 2>&1 || true
+      hyprctl keyword monitor "${out},${DEF_W}x${DEF_H}@${DEF_FPS},auto,1" >/dev/null 2>&1 || true
+    elif [ -n "${SWAYSOCK:-}" ] && command -v swaymsg >/dev/null 2>&1; then
+      swaymsg output "${out:-HEADLESS-1}" resolution "${DEF_W}x${DEF_H}@${DEF_FPS}Hz" >/dev/null 2>&1 || true
     elif [ -n "${DISPLAY:-}" ] && command -v xrandr >/dev/null 2>&1; then
-      xrandr --output "${out:-}" --mode "${DEFAULT_MODE%_*}" 2>/dev/null || true
+      xrandr --output "${out:-}" --mode "${DEF_W}x${DEF_H}" 2>/dev/null || true
     fi
     msg "tryb przywrócony (${DEFAULT_MODE})"
   fi
@@ -147,14 +201,14 @@ case "$H" in ''|*[!0-9]*) msg "zła wysokość: $H"; exit 1 ;; esac
 
 msg "klient: ${SUNSHINE_CLIENT_NAME:-?} -> ${W}x${H}@${FPS} Hz${SUNSHINE_CLIENT_HDR:+ HDR=$SUNSHINE_CLIENT_HDR}"
 
-if [ "${SUNSHINE_CLIENT_HDR:-0}" = "1" ]; then
-  msg "HDR: klient prosi o HDR — na X11 headless to nie jest dostępne (strumień będzie SDR)"
+if [ "${SUNSHINE_CLIENT_HDR:-0}" = "1" ] && [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+  msg "HDR: klient prosi o HDR — to wyjście/X11 tego nie obsłuży, strumień będzie SDR"
 fi
 
-if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] || [ -n "${SWAYSOCK:-}" ]; then
   apply_wayland "$W" "$H" "$FPS" || exit 1
 elif [ -n "${WAYLAND_DISPLAY:-}" ]; then
-  msg "Wayland bez hyprctl — pomijam zmianę trybu (ustaw ręcznie w kompozytorze)"
+  msg "Wayland bez znanego kompozytora — pomijam zmianę trybu (ustaw ręcznie)"
 else
   apply_x11 "$W" "$H" "$FPS" || exit 1
 fi
