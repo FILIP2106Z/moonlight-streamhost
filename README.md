@@ -92,6 +92,7 @@ Szczegóły i metody pomiaru: [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md).
 | `scripts/vram-fill.py` | test alokacji VRAM do maksimum (wymaga `cupy-cuda12x`) |
 | `scripts/pair-client.sh` | parowanie klienta PIN-em przez API Sunshine |
 | `scripts/verify.sh` | szybka diagnostyka hosta (X, GL, NVENC, porty, Tailscale) |
+| `scripts/lint.sh` | lokalny lint: `bash -n`, `shellcheck`, `py_compile` |
 
 ## Licencja
 
