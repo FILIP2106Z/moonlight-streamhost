@@ -1,0 +1,5 @@
+*.log
+*.mp4
+*.png
+.values/
+bootstrap.local.sh

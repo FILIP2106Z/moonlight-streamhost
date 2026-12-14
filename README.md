@@ -1,0 +1,98 @@
+# moonlight-streamhost
+
+Jednokomendowy bootstrap hosta streamingu gier: **GPU w chmurze → Sunshine → Tailscale → Moonlight**.
+
+Skrypt stawia kompletne, działające środowisko na świeżej maszynie z GPU (VM lub bare metal):
+headless Xorg, kodowanie sprzętowe (NVENC / VAAPI), virtualny pad przez `/dev/uinput`,
+wirtualne wyjście audio i tunel Tailscale — bez klienta VPN na routerze.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/<user>/moonlight-streamhost/main/bootstrap.sh -o bootstrap.sh
+sudo bash bootstrap.sh --with-xonotic
+```
+
+Po ~5–10 minutach masz host widoczny w Moonlight. Parowanie:
+
+```bash
+# PIN pokazuje Moonlight po dodaniu hosta
+curl -sk -u admin:$(cat /root/.sunshine_webui_pass) \
+  -X POST https://127.0.0.1:47990/api/pin \
+  -H 'Content-Type: application/json' -d '{"pin":"1234","name":"moj-klient"}'
+```
+
+## Co robi skrypt
+
+| Etap | Działanie | Dlaczego tak |
+|---|---|---|
+| 1 | Detekcja dystrybucji, GPU, wirtualizacji, `/dev/uinput`, `/dev/net/tun` | jeden skrypt na różne maszyny |
+| 2 | Instalacja pakietów (apt / dnf / pacman) | mapowanie nazw pakietów per dystrybucja |
+| 3 | Sterownik GPU; przy braku — instalacja + **auto-wznowienie po reboocie** | obraz VM często nie ma drivera |
+| 4 | `xorg.conf` z BusID z `nvidia-smi pci.bus_id` | `AllowEmptyInitialConfiguration` + `UseEDID=false` = brak monitora |
+| 5 | Xorg :0 + Openbox | okna bez WM nie mapują się poprawnie |
+| 6 | Audio: `module-null-sink` (monitor = źródło dla Sunshine) | headless nie ma karty dźwiękowej |
+| 7 | Sunshine w wersji dobranej do sterownika | patrz „Pułapka CUDA” niżej |
+| 8 | `udev` dla `/dev/uinput` | bez tego brak klawiatury/pada |
+| 9 | Tailscale (`TS_AUTHKEY` = bez przeglądarki) | NAT/brak publicznego UDP |
+| 10 | Weryfikacja: glxinfo, porty, self-test NVENC | dowód, że kodowanie sprzętowe działa |
+
+Wszystko jako usługi systemd (`enabled`), więc po restarcie VM wraca samo.
+
+## Wymagania
+
+- Linux x86_64, root, GPU z akceleracją (NVIDIA Turing+ dla NVENC, AMD/Intel dla VAAPI).
+- Ubuntu 22.04/24.04/26.04, Debian 12/13, Fedora, Arch (testowane: Ubuntu 24.04 + RTX A4000).
+- **Publiczne UDP nie jest potrzebne** — cały ruch idzie przez Tailscale (hole punching albo DERP).
+- Dla Moonlighta poza LAN: Tailscale na kliencie (PC/Android/iOS).
+
+## Pułapka CUDA (ważne)
+
+Sunshine buduje własne ffmpeg z CUDA. Jeśli wersja Sunshine jest nowsza niż sterownik:
+
+```
+Error: Couldn't create cuda stream: cudaErrorInsufficientDriver
+Info: Found H.264 encoder: libx264 [software]   <-- cichy fallback na CPU
+```
+
+Skrypt sam wykrywa major wersji sterownika:
+
+| Sterownik NVIDIA | Wersja Sunshine |
+|---|---|
+| ≥ 580 | najnowszy release |
+| < 580 (np. 570.x) | `2025.122.141614` (CUDA 12.x) |
+
+Alternatywa: zainstalować `nvidia-driver-590` i użyć najnowszego Sunshine.
+
+## Ograniczenia
+
+- **AMD/Intel**: konfiguracja `modesetting` jest best-effort — headless może wymagać dummy pluga/EDID.
+- **Sunshine poza apt**: dla Fedory/Archa skrypt nie instaluje Sunshine automatycznie (brak oficjalnego pakietu) — komunikat i instrukcja.
+- **Input**: wymaga `/dev/uinput`; jeśli kernel go nie ma (`modprobe uinput`), wirtualny pad nie powstanie.
+- Brak wsparcia dla HDR/AV1 na kartach bez tych enkoderów (A4000: H.264/HEVC).
+
+## Zmierzone wyniki (RTX A4000, VM w Oslo)
+
+| Metryka | Wynik |
+|---|---|
+| NVENC 1080p60 | 6.3× realtime (~378 fps) |
+| Moonlight | 1920x1080, 60 FPS, ~50 ms, HEVC |
+| RTT do klienta (Wrocław) | 51 ms, połączenie DIRECT przez Tailscale |
+| Upload / download | 346 / 208 Mbps |
+
+Szczegóły i metody pomiaru: [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md).
+
+## Rozwiązywanie problemów
+
+[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)
+
+## Narzędzia
+
+| Plik | Do czego |
+|---|---|
+| `scripts/measure-rtt.py` | RTT/jitter UDP-NTP do wybranych celów (ICMP bywa blokowany) |
+| `scripts/vram-fill.py` | test alokacji VRAM do maksimum (wymaga `cupy-cuda12x`) |
+| `scripts/pair-client.sh` | parowanie klienta PIN-em przez API Sunshine |
+| `scripts/verify.sh` | szybka diagnostyka hosta (X, GL, NVENC, porty, Tailscale) |
+
+## Licencja
+
+MIT — patrz [LICENSE](LICENSE).

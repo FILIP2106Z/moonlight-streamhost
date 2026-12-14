@@ -1,0 +1,97 @@
+# Troubleshooting
+
+## Brak obrazu / czarny ekran w Moonlight
+
+```bash
+systemctl status xorg-headless
+DISPLAY=:0 xdpyinfo | head -5
+tail -40 /var/log/Xorg.0.log
+```
+
+- `(EE) No devices detected` → zły `BusID` w `/etc/X11/xorg.conf`. Sprawdź:
+  `nvidia-smi --query-gpu=pci.bus_id --format=csv,noheader` → np. `00000000:00:06.0` = `PCI:0:6:0`.
+- `(WW) NVIDIA: No matching Device section` → sterownik `nvidia` nie wskazuje karty.
+- Ekran 8x8 → `xrandr --fb 1920x1080` albo wymuś tryb:
+  `DISPLAY=:0 xrandr --output DP-0 --mode 1920x1080`.
+
+## Jest obraz, nie ma dźwięku
+
+```bash
+systemctl status pulseaudio-system
+PULSE_SERVER=unix:/run/pulse/native pactl info | grep -E 'Default Sink|Default Source'
+PULSE_SERVER=unix:/run/pulse/native pactl list short sources
+```
+
+Oczekiwane: `Default Sink: virtual_speaker`, źródło `virtual_speaker.monitor`.
+Test: `PULSE_SERVER=unix:/run/pulse/native speaker-test -c2 -t sine -l1`.
+
+W Sunshine log musi być brak `Couldn't connect to pulseaudio`. Jeśli jest — usługa Sunshine
+nie ma `PULSE_SERVER` (patrz `/etc/systemd/system/sunshine.service`).
+
+## Sunshine używa libx264 (software) zamiast NVENC
+
+W logu: `Found H.264 encoder: libx264 [software]`.
+
+To prawie zawsze niezgodność CUDA: Sunshine zbudowany pod CUDA 13 na sterowniku < 580.
+
+```bash
+nvidia-smi --query-gpu=driver_version --format=csv,noheader   # np. 570.195.03
+sunshine --version
+```
+
+Rozwiązanie A: wersja Sunshine dopasowana do sterownika (`2025.122.141614` dla CUDA 12).
+Rozwiązanie B: nowszy sterownik (`nvidia-driver-590`) i restart VM.
+
+## Input nie działa (klawiatura/pad)
+
+```bash
+ls -l /dev/uinput          # musi być crw-rw---- root input, MODE 0660
+getent group input
+udevadm control --reload-rules && udevadm trigger
+lsmod | grep uinput
+```
+
+Brak urządzenia → `modprobe uinput` + `echo uinput > /etc/modules-load.d/uinput.conf`.
+
+## Klient nie widzi hosta w Moonlight
+
+```bash
+tailscale status
+tailscale ip -4
+tailscale ping <ip-klienta>
+ss -tlnp | grep -E '4798|4799'
+```
+
+- `via DERP` = ruch przez relay → +150–250 ms. Hole punching nie wyszedł
+  (symetryczny NAT). Spróbuj: `tailscale netcheck`, inne sieci, albo zaakceptuj DERP.
+- Brak portów 47984/47989/47990 → `systemctl restart sunshine`, sprawdź `origin_web_ui_allowed = wan`.
+
+## Rozdzielczość nie zmienia się na 1080p
+
+```bash
+DISPLAY=:0 xrandr | head -5
+```
+
+Sunshine zmienia tryb przez `xrandr` na złączu wykrytym w `apps.json` (`DP-0` na NVIDIA).
+Jeśli złącze ma inną nazwę (`HDMI-1`, `DP-1`), popraw `prep-cmd` w
+`/root/.config/sunshine/apps.json`.
+
+## „cudaErrorInsufficientDriver”
+
+Patrz sekcja wyżej. To nie jest błąd karty — to wersja runtime CUDA w Sunshine.
+
+## Po restarcie VM nic nie działa
+
+```bash
+systemctl --failed
+journalctl -u xorg-headless -u sunshine -n 50 --no-pager
+```
+
+Usługi są `enabled`. Jeśli Tailscale wymaga ponownego logowania (`NeedsLogin`):
+`tailscale up --accept-dns=false --hostname <nazwa>`.
+
+## Jak zebrać diagnostykę do zgłoszenia
+
+```bash
+bash scripts/verify.sh
+```
