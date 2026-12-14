@@ -96,9 +96,16 @@ Do GPU: `lxc.cgroup2.devices.allow: c 195:* rwm` + bind `/dev/nvidia*` i `/dev/d
 ## Wayland w kontenerze (sway + Material You)
 
 Kontener nie potrzebuje Xorga, żeby streamować: bootstrap z `--desktop auto`
-stawia **sway** z backendem `headless` (Ubuntu 24.04 nie ma Hyprlanda w repo,
-więc `auto` wybiera sway). Sesja działa jako użytkownik `streamhost`, bo sway
-odmawia startu jako root.
+stawia **sway** z backendem `headless,libinput` (Ubuntu 24.04 nie ma Hyprlanda
+w repo, więc `auto` wybiera sway). Sesja działa jako użytkownik `streamhost`,
+bo sway odmawia startu jako root.
+
+> **Input w kontenerze (Wayland):** backend libinput wymaga aktywacji seat
+> (seatd + VT). Kontener zwykle VT nie ma, więc aktywacja seatd się nie uda,
+> a sesja po komunikacie `backend libinput niedostępny` przejdzie na sam
+> `headless` — obraz będzie działał, mysz/klawiatura nie. W Dockerze do
+> sterowania używaj ścieżki Xorg (domyślnej); Wayland z inputem wymaga
+> natywnego hosta z systemd+seatd (VM/bare metal).
 
 ```bash
 docker exec -it streamhost bash -lc 'cd /opt/streamhost && ./bootstrap.sh --desktop auto --skip-driver'
@@ -108,8 +115,9 @@ Wymagania:
 
 - `--device /dev/dri` (albo `--gpus all`) — bez tego kompozytor działa na
   llvmpipe (software), co wystarcza do pulpitu, ale nie do 120 fps.
-- `--device /dev/uinput` — nadal potrzebny do sterowania z Moonlight; sesja
-  Wayland nie zmienia tej potrzeby.
+- `--device /dev/uinput --device /dev/input` — nadal potrzebne do sterowania
+  z Moonlight; sesja Wayland nie zmienia tej potrzeby (wykrywalność urządzeń
+  w kontenerze: patrz uwaga o seat wyżej).
 - Brak systemd → bootstrap generuje `streamhost-start.sh`, który uruchamia
   `streamhost-session` (kompozytor) i Sunshine jako `streamhost`.
 

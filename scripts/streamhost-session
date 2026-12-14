@@ -4,7 +4,8 @@
 # =============================================================================
 #  Uruchamia kompozytor (Hyprland albo sway) bez fizycznego monitora:
 #    * Hyprland: wirtualne wyjście tworzone przez `hyprctl output create headless`
-#    * sway:     backend wlroots `headless` (WLR_BACKENDS=headless)
+#    * sway:     backend wlroots `headless,libinput` przez seatd (input!),
+#                z fallbackiem do samego `headless`, gdy libinput nie wstanie
 #  Następnie ustawia tryb (rozdzielczość/odświeżanie), tapetę, pasek Waybar,
 #  powiadomienia i sesyjny D-Bus + PipeWire (jeśli są zainstalowane).
 #
@@ -178,9 +179,23 @@ setup_input_devices() {
   # libinput: domyślnie czyta wszystkie urządzenia; nie wyłączamy backendu.
   # WLR_LIBINPUT_NO_DEVICES=1 (dawniej w sway) blokował wirtualne inputy Sunshine.
   export LIBINPUT_IGNORE_DEVICE=
-  # Hyprland/sway: upewnij się, że backend libinput jest włączony
-  # (domyślnie tak; jawne ustawienie nie szkodzi)
   export WLR_LIBINPUT_NO_DEVICES=
+
+  # Backend libinput (wlroots/aquamarine) potrzebuje dostawcy seat. Usługa
+  # systemowa nie ma sesji logind, więc używamy seatd (unit
+  # streamhost-seatd.service / proces w kontenerze). Sam backend
+  # `headless` NIGDY nie tworzy urządzeń wejścia — kompozytor nie widzi
+  # wtedy ani myszy, ani klawiatury z Moonlighta, choć obraz działa.
+  export LIBSEAT_BACKEND=seatd
+  if have seatd; then
+    for _ in $(seq 1 30); do [ -S /run/seatd.sock ] && break; sleep 0.2; done
+  fi
+  if [ -S /run/seatd.sock ]; then
+    msg "input: seatd obecny (/run/seatd.sock) — backend libinput zostanie uruchomiony"
+  else
+    msg "input: brak /run/seatd.sock — bez seatd backend libinput może nie wstać (sway ponowi sam: headless)"
+    msg "input: natywnie: systemctl enable --now streamhost-seatd.service"
+  fi
 }
 
 # --- kompozytor -------------------------------------------------------------
@@ -242,31 +257,61 @@ start_hyprland() {
   else
     msg "Hyprland: nie udało się ustawić trybu ${MODE}@${REFRESH} (reguła monitor)"
   fi
+
+  # Diagnostyka inputu: Sunshine doda swoje urządzenia dopiero po starcie,
+  # więc tu liczy się głównie to, czy backend libinput w ogóle działa.
+  local idev
+  idev="$(hyprctl devices -j 2>/dev/null | python3 -c \
+    'import json,sys; d=json.load(sys.stdin); print(len(d.get("keyboards",[]))+len(d.get("mice",[]))+len(d.get("tablets",[])))' \
+    2>/dev/null || echo '?')"
+  msg "Hyprland: urządzenia wejścia widoczne na starcie: $idev (sprawdź scripts/verify.sh po starcie Sunshine)"
+}
+
+sway_try_launch() {  # $1 = WLR_BACKENDS; ustawia COMP_PID i SWAYSOCK
+  export WLR_BACKENDS="$1"
+  msg "sway: próba startu (WLR_BACKENDS=$1)"
+  # sway 1.7+ odmawia startu z własnościowym NVIDIA bez tej flagi
+  sway --unsupported-gpu -c "$HOME/.config/sway/config" >>"$LOG" 2>&1 9>&- &
+  COMP_PID=$!
+  local sock="" _
+  for _ in $(seq 1 100); do
+    sock="$(ls "$RUNDIR"/sway-ipc.*.sock 2>/dev/null | head -1 || true)"
+    if [ -n "$sock" ]; then
+      export SWAYSOCK="$sock"
+      return 0
+    fi
+    kill -0 "$COMP_PID" 2>/dev/null || break
+    sleep 0.1
+  done
+  [ -n "$COMP_PID" ] && kill "$COMP_PID" 2>/dev/null || true
+  wait "$COMP_PID" 2>/dev/null || true
+  COMP_PID=""
+  rm -f "$RUNDIR"/sway-ipc.*.sock 2>/dev/null || true
+  return 1
 }
 
 start_sway() {
   export XDG_CURRENT_DESKTOP=sway
-  export WLR_BACKENDS=headless
   # NIE ustawiamy WLR_LIBINPUT_NO_DEVICES — Sunshine tworzy wirtualne
   # urządzenia wejścia przez /dev/uinput, a kompozytor musi je czytać.
-  # Bez tego mysz i klawiatura z Moonlighta nie działają.
+  # Sam `headless` backendu libinput nie tworzy => najpierw próbujemy
+  # `headless,libinput` (przez seatd, patrz setup_input_devices). Gdy
+  # libinput nie wstanie (brak seatd/sesji, stary wlroots), sway padałby
+  # w całości — wtedy ponawiamy samym headless: obraz działa, input nie,
+  # a w logu zostaje głośne ostrzeżenie zamiast czarnego ekranu.
   export WLR_RENDERER_ALLOW_SOFTWARE=1
-  # sway 1.7+ odmawia startu z własnościowym NVIDIA bez tej flagi
-  sway --unsupported-gpu -c "$HOME/.config/sway/config" >>"$LOG" 2>&1 9>&- &
-  COMP_PID=$!
-
-  local sock=""
-  for _ in $(seq 1 100); do
-    sock="$(ls "$RUNDIR"/sway-ipc.*.sock 2>/dev/null | head -1 || true)"
-    [ -n "$sock" ] && break
-    kill -0 "$COMP_PID" 2>/dev/null || break
-    sleep 0.1
-  done
-  [ -n "$sock" ] || { msg "sway nie utworzył socketu IPC — patrz $LOG"; return 1; }
-  export SWAYSOCK="$sock"
+  if ! sway_try_launch "headless,libinput"; then
+    msg "sway: backend libinput niedostępny — ponawiam samym headless (obraz TAK, mysz/klawiatura NIE)"
+    sway_try_launch "headless" || { msg "sway nie utworzył socketu IPC — patrz $LOG"; return 1; }
+  fi
 
   for _ in $(seq 1 60); do swaymsg -t get_version >/dev/null 2>&1 && break; sleep 0.2; done
   swaymsg -t get_version >/dev/null 2>&1 || { msg "swaymsg nie odpowiada"; return 1; }
+
+  # Diagnostyka inputu (jak w Hyprlandzie): Sunshine doda urządzenia później.
+  local icount
+  icount="$(swaymsg -t get_inputs -r 2>/dev/null | python3 -c 'import json,sys;print(len(json.load(sys.stdin)))' 2>/dev/null || echo '?')"
+  msg "sway: urządzenia wejścia widoczne na starcie: $icount (sprawdź scripts/verify.sh po starcie Sunshine)"
 
   local name
   name="$(swaymsg -t get_outputs -r 2>/dev/null | python3 -c \

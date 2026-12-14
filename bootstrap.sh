@@ -697,6 +697,7 @@ setup_wayland_desktop() {
   dadd portal     xdg-desktop-portal-wlr xdg-desktop-portal-hyprland xdg-desktop-portal-gtk
   dreq qt-wayland qt6-wayland    # Sunshine (Qt) pada bez tego pluginu platformy Wayland
   dadd polkit     hyprpolkitagent lxpolkit polkit-gnome
+  dadd seatd      seatd    # dostawca seat dla backendu libinput (input z Moonlighta)
   dadd inter      fonts-inter rsms-inter-fonts inter-font
   dadd emoji      fonts-noto-color-emoji
   dadd hypr-tools hypridle hyprlock
@@ -1004,10 +1005,37 @@ EOF
     printf 'WALLPAPER=%q\n' "$WALL"
   } > /etc/streamhost/session.conf
 
+  # seatd: bez dostawcy seat kompozytor nie utworzy backendu libinput, a tym
+  # samym nie przeczyta wirtualnych myszy/klawiatur Sunshine z /dev/uinput.
+  # Sama usługa systemowa sesji logind nie ma, więc logind tu nie pomoże.
+  if have seatd; then
+    cat > /etc/systemd/system/streamhost-seatd.service <<EOF
+[Unit]
+Description=Streamhost seatd (seat dla kompozytora Wayland)
+After=systemd-udevd.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/env seatd -u $SH_USER
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    # nasz seatd, nie dystrybucyjny: socket /run/seatd.sock ma należeć do
+    # użytkownika sesji, inaczej streamhost nie połączy się z libseat
+    systemctl disable seatd.service >/dev/null 2>&1 || true
+    info "seatd: jednostka streamhost-seatd (socket dla $SH_USER)"
+  else
+    warn "seatd niedostępny w repo dystrybucji — input w Wayland może nie działać (obraz tak)"
+  fi
+
   cat > /etc/systemd/system/streamhost-compositor.service <<EOF
 [Unit]
 Description=Streamhost Wayland compositor (headless, $COMPOSITOR)
-After=systemd-udevd.service
+After=systemd-udevd.service streamhost-seatd.service
+Wants=streamhost-seatd.service
 Before=sunshine.service
 
 [Service]
@@ -1537,14 +1565,26 @@ fi
 #  7/11 Uprawnienia /dev/uinput
 # =============================================================================
 log "7/11 Uprawnienia /dev/uinput"
-if [ -f /usr/lib/udev/rules.d/60-sunshine.rules ] || [ -f /etc/udev/rules.d/60-sunshine.rules ]; then
-  have udevadm && { udevadm control --reload-rules 2>/dev/null || true; udevadm trigger --subsystem-match=misc 2>/dev/null || true; }
-else
-  cat > /etc/udev/rules.d/60-uinput-streaming.rules <<'EOF'
+# ZAWSZE instaluj własną regułę (niezależnie od reguły Sunshine): w trybie
+# Wayland Sunshine działa jako streamhost — bez GROUP=input/MODE=0660 nie
+# otworzy /dev/uinput i nie utworzy wirtualnej myszy/klawiatury (obraz jest,
+# input martwy). Sama reguła Sunshine z TAG+="uaccess" nie wystarcza dla
+# usługi systemowej bez sesji logind. Plik w /etc wygrywa z /usr/lib.
+mkdir -p /etc/udev/rules.d
+cat > /etc/udev/rules.d/60-uinput-streaming.rules <<'EOF'
 KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", GROUP="input", MODE="0660", TAG+="uaccess"
 KERNEL=="uhid", GROUP="input", MODE="0660", TAG+="uaccess"
 EOF
-  have udevadm && { udevadm control --reload-rules 2>/dev/null || true; udevadm trigger 2>/dev/null || true; }
+if have udevadm; then
+  udevadm control --reload-rules 2>/dev/null || true
+  udevadm trigger --subsystem-match=misc 2>/dev/null || true
+  udevadm trigger --subsystem-match=uhid 2>/dev/null || true
+fi
+# Belt & suspenders: node mógł powstać przed regułą i trigger nie zawsze go
+# poprawia (szczególnie w kontenerze bez demona udev) — ustaw wprost.
+if [ -e /dev/uinput ] && getent group input >/dev/null 2>&1; then
+  chgrp input /dev/uinput 2>/dev/null || true
+  chmod 0660 /dev/uinput 2>/dev/null || true
 fi
 if [ "$DEV_UINPUT" -eq 1 ]; then
   ls -l /dev/uinput 2>/dev/null || true
@@ -1626,6 +1666,7 @@ log "10/11 Start usług"
 if [ "$HAS_SYSTEMD" -eq 1 ]; then
   systemctl daemon-reload
   if [ "$DISPLAY_MODE" = wayland ]; then
+    [ -f /etc/systemd/system/streamhost-seatd.service ] && systemctl enable --now streamhost-seatd.service
     systemctl enable --now streamhost-compositor.service
     # kompozytor pisze session.env dopiero po utworzeniu wyjścia
     for _ in $(seq 1 60); do [ -s "$SH_RUN/session.env" ] && break; sleep 0.5; done
@@ -1652,6 +1693,11 @@ RUNDIR=/run/streamhost
 mkdir -p "$RUNDIR"
 chown __SH_USER__:__SH_USER__ "$RUNDIR" 2>/dev/null || true
 chmod 700 "$RUNDIR"
+# seatd (best-effort): w kontenerze bez VT aktywacja seat zwykle się nie uda,
+# a sesja przejdzie wtedy na sam headless (z ostrzeżeniem w session.log)
+if command -v seatd >/dev/null 2>&1 && ! pgrep -x seatd >/dev/null; then
+  setsid seatd -u __SH_USER__ >/var/log/seatd.log 2>&1 &
+fi
 if ! pgrep -u __SH_USER__ -f streamhost-session >/dev/null; then
   runuser -u __SH_USER__ -- env HOME=__SH_HOME__ XDG_RUNTIME_DIR="$RUNDIR" \
     setsid /usr/local/bin/streamhost-session --compositor __COMPOSITOR__ \
@@ -1674,6 +1720,7 @@ pkill -u __SH_USER__ -x swaybg 2>/dev/null || true
 pkill -u __SH_USER__ -x mako 2>/dev/null || true
 pkill -u __SH_USER__ -x Hyprland 2>/dev/null || true
 pkill -u __SH_USER__ -x sway 2>/dev/null || true
+pkill -x seatd 2>/dev/null || true
 echo "streamhost: zatrzymane"
 EOS
     sed -i -e "s|__SH_USER__|$SH_USER|g" -e "s|__SH_HOME__|$SH_HOME|g" \

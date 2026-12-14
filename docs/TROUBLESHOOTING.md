@@ -53,6 +53,41 @@ lsmod | grep uinput
 
 Brak urządzenia → `modprobe uinput` + `echo uinput > /etc/modules-load.d/uinput.conf`.
 
+### Input nie działa w trybie Wayland (obraz jest, mysz/klawiatura martwe)
+
+Na Xorgu działało, a na Waylandzie nie? To prawie zawsze jedna z trzech warstw:
+
+1. **Sunshine nie może utworzyć wirtualnych urządzeń** (brak dostępu do
+   `/dev/uinput` dla użytkownika `streamhost`):
+
+   ```bash
+   ls -l /dev/uinput        # crw-rw---- root input
+   id streamhost            # grupy muszą zawierać „input”
+   ls /dev/input/by-id/ | grep -i sunshine   # puste = Sunshine nie utworzył urządzeń
+   ```
+
+   Naprawa: `udevadm control --reload-rules && udevadm trigger`, potem
+   `systemctl restart sunshine`. Bootstrap od wersji z seatd instaluje
+   własną regułę `60-uinput-streaming.rules` i ustawia grupę/tryb wprost —
+   ponowne uruchomienie instalacji to naprawia.
+
+2. **Kompozytor nie ma backendu libinput** (sam `headless` urządzeń nie tworzy):
+
+   ```bash
+   systemctl is-active streamhost-seatd     # musi być active
+   ls -l /run/seatd.sock
+   grep input: /run/streamhost/session.log | tail -5
+   ```
+
+   Naprawa: `sudo systemctl enable --now streamhost-seatd.service streamhost-compositor.service`
+   (albo ponownie: instalator z `--desktop auto`). Gdyby libinput nie wstał,
+   sesja loguje `backend libinput niedostępny — ponawiam samym headless`
+   i obraz działa dalej bez inputu.
+
+3. **Kompozytor nie widzi urządzeń Sunshine** — zweryfikuj jednym poleceniem:
+   `./scripts/verify.sh` (sekcja „Input”): urządzenia w `/dev/input/by-id`,
+   ale pusta lista `sway get_inputs` / `hyprctl devices` = problem warstwy 2.
+
 ## Klient nie widzi hosta w Moonlight
 
 ```bash

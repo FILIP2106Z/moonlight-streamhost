@@ -69,6 +69,34 @@ else
   DISPLAY=:0 glxinfo -B 2>/dev/null | grep -E 'OpenGL renderer|OpenGL version'
 fi
 
+sec "Input (mysz/klawiatura z Moonlighta)"
+printf '/dev/uinput: '; ls -l /dev/uinput 2>&1
+if [ "$MODE" = wayland ]; then
+  printf 'użytkownik %s grupy: %s\n' "$SUN_USER" "$(id -nG "$SUN_USER" 2>/dev/null || echo '?')"
+  if [ -f /etc/systemd/system/streamhost-seatd.service ] && [ -d /run/systemd/system ]; then
+    printf 'streamhost-seatd: %s\n' "$(systemctl is-active streamhost-seatd.service 2>&1)"
+  fi
+  printf 'socket seatd: %s\n' "$([ -S /run/seatd.sock ] && echo obecny || echo BRAK)"
+  printf 'urządzenia Sunshine w /dev/input: '
+  for f in /dev/input/by-id/*; do
+    case "$f" in *[Ss]unshine*) printf '%s ' "$(basename "$f")" ;; esac
+  done
+  echo
+  if [ -n "${SWAYSOCK:-}" ] && [ "$COMPOSITOR" = sway ] && have swaymsg; then
+    printf 'sway get_inputs: '
+    runuser -u "$SUN_USER" -- env XDG_RUNTIME_DIR="$RUNDIR" SWAYSOCK="$SWAYSOCK" swaymsg -t get_inputs -r 2>/dev/null \
+      | python3 -c 'import json,sys; d=json.load(sys.stdin); print(len(d), "urz.", [i.get("name") for i in d])' 2>/dev/null || echo "nie odpowiada"
+  elif [ "$COMPOSITOR" = hyprland ] && have hyprctl; then
+    printf 'hyprctl devices: '
+    runuser -u "$SUN_USER" -- env XDG_RUNTIME_DIR="$RUNDIR" HYPRLAND_INSTANCE_SIGNATURE="${HYPRLAND_INSTANCE_SIGNATURE:-}" hyprctl devices -j 2>/dev/null \
+      | python3 -c 'import json,sys; d=json.load(sys.stdin); print("kb:", [k.get("name") for k in d.get("keyboards",[])], "| mice:", [m.get("name") for m in d.get("mice",[])])' 2>/dev/null || echo "nie odpowiada"
+  fi
+  echo "interpretacja: brak urządzeń Sunshine = Sunshine nie otwiera /dev/uinput (grupy/reguły udev);"
+  echo "               urządzenia w /dev/input, ale kompozytor ich nie widzi = backend libinput/seatd (session.log: linie 'input:')."
+else
+  echo "(Xorg czyta /dev/input bezpośrednio; szczegóły w docs/TROUBLESHOOTING.md)"
+fi
+
 sec "Audio"
 PULSE_SERVER="unix:${RUNDIR}/pulse/native" pactl info 2>&1 | grep -E 'Default Sink|Default Source' \
   || { [ -S /run/pulse/native ] && PULSE_SERVER=unix:/run/pulse/native pactl info 2>&1 | grep -E 'Default Sink|Default Source'; }

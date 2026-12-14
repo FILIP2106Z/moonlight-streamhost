@@ -184,7 +184,10 @@ w większości przypadków to wystarcza. Jeśli dalej nie działa:
    grep input /run/streamhost/session.log | tail -10
    ```
 
-   Komunikat `input: /dev/uinput dostępny` = OK. Brak dostępu = punkt 2–3.
+   Komunikat `input: /dev/uinput dostępny` = OK. Brak dostępu = punkt 2.
+   Linia `input: seatd obecny` = kompozytor ma szansę czytać urządzenia;
+   w logu szukaj też `backend libinput niedostępny` (wtedy obraz działa,
+   input nie — punkt 3).
 
 2. **Sprawdź urządzenie i uprawnienia:**
 
@@ -192,22 +195,40 @@ w większości przypadków to wystarcza. Jeśli dalej nie działa:
    ls -l /dev/uinput                 # ma być: crw-rw---- root input
    id streamhost                     # grupy mają zawierać m.in. „input”
    systemctl is-active streamhost-compositor sunshine   # obie: active
+   ls /dev/input/by-id/ | grep -i sunshine   # urządzenia utworzone przez Sunshine
    ```
 
    Brak `/dev/uinput` → `sudo modprobe uinput`.
    Brak grupy `input` → instalator dodaje ją przy instalacji; po ręcznej
    poprawie zrestartuj usługi: `sudo systemctl restart streamhost-compositor sunshine`.
+   Pusta lista `by-id` = Sunshine nie może otworzyć `/dev/uinput`
+   (reguły udev — ponowna instalacja je naprawia).
 
-3. **Kontener Docker:** samo `--device /dev/uinput` nie wystarczy —
+3. **Kompozytor nie widzi urządzeń** (są w `/dev/input`, ale mysz/klawiatura
+   martwe): sprawdź seatd — bez niego sway/Hyprland nie uruchomią backendu
+   libinput (sam `headless` urządzeń nie tworzy):
+
+   ```bash
+   systemctl is-active streamhost-seatd    # musi być: active
+   ls -l /run/seatd.sock
+   ./scripts/verify.sh                     # sekcja Input: sway get_inputs / hyprctl devices
+   ```
+
+   Naprawa: `sudo systemctl enable --now streamhost-seatd.service` i restart
+   kompozytora (albo po prostu ponowna instalacja z `--desktop auto`).
+
+4. **Kontener Docker:** samo `--device /dev/uinput` nie wystarczy —
    kompozytor potrzebuje też urządzeń wejścia. Odtwórz kontener z:
 
    ```bash
    --device /dev/uinput --device /dev/input
    ```
 
-   (pełny przykład: [docs/CONTAINER.md](CONTAINER.md))
+   (pełny przykład: [docs/CONTAINER.md](CONTAINER.md)). Uwaga: w kontenerze
+   aktywacja seatd zwykle wymaga VT, którego kontener nie ma — input
+   w trybie Wayland w Dockerze może mimo to nie działać (ścieżka Xorg działa).
 
-4. Szczegóły per kompozytor: [docs/DESKTOP.md](DESKTOP.md#troubleshooting).
+5. Szczegóły per kompozytor: [docs/DESKTOP.md](DESKTOP.md#troubleshooting).
 
 ## 4. Czarny ekran / brak hosta w Moonlight
 

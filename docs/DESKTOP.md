@@ -122,7 +122,7 @@ tail -f /run/streamhost/session.log
 | Waybar się nie pojawia | brak `waybar` w repo; `waybar` uruchamia `streamhost-session`, log w `session.log` |
 | brak dźwięku | `pactl info` w sesji; PipeWire + `wireplumber` muszą być zainstalowane |
 | HDR nie działa | oczekiwane na X11/sway; sprawdź klienta i `hevc_mode = 3` |
-| brak myszy/klawiatury | `/dev/uinput` niedostępny: sprawdź log sesji (`input:`), grupę `input`, reguły udev; w kontenerze dodaj `--device /dev/uinput --device /dev/input` |
+| brak myszy/klawiatury | warstwy: 1) Sunshine tworzy urządzenia? (`ls /dev/input/by-id \| grep -i sunshine`, `/dev/uinput` grupa `input` 0660) 2) kompozytor ma backend libinput? (sway: `WLR_BACKENDS=headless,libinput` przez seatd — sam `headless` urządzeń nie tworzy; `systemctl is-active streamhost-seatd`, log sesji `input:`) 3) kompozytor je widzi? (`./scripts/verify.sh`, sekcja Input). Kontener: `--device /dev/uinput --device /dev/input`; w kontenerze aktywacja seatd zwykle niedostępna — patrz CONTAINER.md |
 
 ## Czego nie robi
 
