@@ -111,11 +111,18 @@ Alternatywa: zainstalować `nvidia-driver-590` i użyć najnowszego Sunshine.
 
 Szczegóły i metody pomiaru: [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md).
 
+## Większe GPU (4K z RT/PT)
+
+A4000 dobija do swojego limitu 140 W — do path tracingu w 4K potrzebna jest karta klasy
+RTX 4090 / 5090. Analiza cen i wydajności (z odczytem gpu.ai z 2026-12-14):
+[docs/GPU-UPGRADE.md](docs/GPU-UPGRADE.md).
+
 ## Struktura repo
 
 ```
 bootstrap.sh              # jedyny plik potrzebny na nowej VM (self-contained)
 docs/MEASUREMENTS.md      # pomiary RTX A4000 / Oslo — RTT, NVENC, VRAM, E2E
+docs/GPU-UPGRADE.md       # 4090 / 5090 / L40S pod 4K RT/PT + ceny gpu.ai
 docs/TROUBLESHOOTING.md   # typowe awarie i fixy
 scripts/verify.sh         # diagnostyka hosta
 scripts/pair-client.sh    # parowanie PIN-em przez API Sunshine
