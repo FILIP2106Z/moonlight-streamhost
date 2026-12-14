@@ -1518,6 +1518,10 @@ EOS
 Description=Sunshine game stream host (Wayland, $COMPOSITOR)
 After=streamhost-compositor.service network-online.target
 Requires=streamhost-compositor.service
+# PartOf: restart kompozytora (np. awaria i Restart=always) restartuje też
+# Sunshine — inaczej Sunshine trzyma nieaktualne WAYLAND_DISPLAY/SWAYSOCK
+# ze starej sesji i Moonlight nie może się połączyć mimo żywych portów.
+PartOf=streamhost-compositor.service
 Wants=network-online.target
 
 [Service]

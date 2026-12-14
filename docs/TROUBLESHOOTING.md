@@ -1,5 +1,44 @@
 # Troubleshooting
 
+## Moonlight w ogóle się nie łączy (host offline / odrzuca połączenie)
+
+Host jest w Moonlight widoczny (albo wyskakuje błąd połączenia), ale po
+kliknięciu aplikacji nic się nie dzieje. Kolejność sprawdzania:
+
+```bash
+./scripts/verify.sh
+```
+
+1. **Kompozytor działa?** Sekcja „Wayland” w verify nie może pokazywać
+   „brak session.env”. Bez kompozytora Sunshine słucha na portach, ale
+   sesji streamingu nie otworzy (w logu Sunshine: powtarzające się
+   błędy prep-cmd `stream-mode.sh`).
+
+   ```bash
+   # systemd (VM/bare metal):
+   sudo systemctl restart streamhost-compositor sunshine
+   # kontener (bez systemd):
+   /usr/local/bin/streamhost-stop.sh && /usr/local/bin/streamhost-start.sh
+   ```
+
+2. **Świeże środowisko Sunshine:** po restarcie kompozytora Sunshine MUSI
+   wystartować na nowo (czyta `session.env`). Na systemd robi to
+   `PartOf=streamhost-compositor.service`; ręcznie zawsze restartuj **obie**
+   usługi tym samym poleceniem (jak wyżej), nie tylko compositor.
+
+3. **Inna tożsamość hosta:** zmiana trybu Xorg↔Wayland zmienia użytkownika
+   Sunshine (root↔streamhost) i jego certyfikaty — Moonlight trzyma starą
+   tożsamość i połączenie jest odrzucane. Naprawa: usuń hosta w Moonlight,
+   **Add PC** tym samym adresem IP (Tailscale), sparuj od nowa
+   (`scripts/pair-client.sh <PIN> <nazwa>`).
+
+4. **Porty i adres:** `ss -tlnp | grep 4798` — muszą słuchać 47984/47989/47990.
+   Moonlight musi łączyć się adresem z `tailscale ip -4` na hoście
+   (klient zalogowany do tego samego tailnetu), nie adresem LAN spoza sieci.
+
+Szczegóły logów: `~/.config/sunshine/sunshine.log` (użytkownik `streamhost`
+albo root), `/run/streamhost/session.log`, `/var/log/Xorg.0.log`.
+
 ## Brak obrazu / czarny ekran w Moonlight
 
 ```bash

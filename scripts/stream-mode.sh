@@ -194,8 +194,13 @@ if [ -z "$W" ] || [ -z "$H" ]; then
 fi
 
 # sanity: tryby spoza rozsądku psują Xorg
-case "$W" in ''|*[!0-9]*) msg "zła szerokość: $W"; exit 1 ;; esac
-case "$H" in ''|*[!0-9]*) msg "zła wysokość: $H"; exit 1 ;; esac
+# UWAGA: od tego miejsca skrypt NIGDY nie kończy się błędem. Sunshine
+# traktuje niezerowy exit prep-cmd jako przerwanie sesji — Moonlight
+# wtedy w ogóle się nie łączy, choć jedyne, co się nie udało, to zmiana
+# rozdzielczości. Dopasowanie trybu jest best-effort: jak się nie da,
+# strumień idzie w trybie domyślnym kompozytora.
+case "$W" in ''|*[!0-9]*) msg "zła szerokość: $W — pomijam zmianę trybu"; exit 0 ;; esac
+case "$H" in ''|*[!0-9]*) msg "zła wysokość: $H — pomijam zmianę trybu"; exit 0 ;; esac
 [ "$FPS" -ge 24 ] 2>/dev/null || FPS=60
 [ "$FPS" -le 240 ] 2>/dev/null || FPS=240
 
@@ -206,9 +211,12 @@ if [ "${SUNSHINE_CLIENT_HDR:-0}" = "1" ] && [ -z "${HYPRLAND_INSTANCE_SIGNATURE:
 fi
 
 if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] || [ -n "${SWAYSOCK:-}" ]; then
-  apply_wayland "$W" "$H" "$FPS" || exit 1
+  apply_wayland "$W" "$H" "$FPS" \
+    || msg "nie udało się ustawić ${W}x${H}@${FPS} — strumień idzie w trybie domyślnym (sprawdź kompozytor: scripts/verify.sh)"
 elif [ -n "${WAYLAND_DISPLAY:-}" ]; then
   msg "Wayland bez znanego kompozytora — pomijam zmianę trybu (ustaw ręcznie)"
 else
-  apply_x11 "$W" "$H" "$FPS" || exit 1
+  apply_x11 "$W" "$H" "$FPS" \
+    || msg "nie udało się ustawić ${W}x${H}@${FPS} — strumień idzie w trybie domyślnym (sprawdź Xorg: scripts/verify.sh)"
 fi
+exit 0
