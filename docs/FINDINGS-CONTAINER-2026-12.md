@@ -159,9 +159,13 @@ X11, `/home/streamhost/.config/sunshine/sunshine.log`):
   `Unable to initialize audio capture` w sesji X11 (w sesji Wayland
   te błędy były przy każdym połączeniu);
 - klawiatura przez XTest: udowodniona mechanicznie (`xdotool type`
-  w xterm, sekcja wyżej) i potwierdzona przez użytkownika; na zrzucie
-  po sesji w xterm był tylko wcześniejszy tekst testowy `xdotool`,
-  więc osobnego dowodu wpisania z klienta nie zachowano;
+  w xterm, sekcja wyżej) i potwierdzona przez użytkownika. W drugiej
+  sesji — już na stosie zregenerowanym bootstrapem (00:17:32–48) —
+  zachowano pełne dowody z prawdziwego klienta: zrzut xterm
+  z wpisanym i wykonanym `echo TEST_KLAWIATURA` (output
+  `TEST_KLAWIATURA` widoczny na ekranie), ruch kursora z pollera
+  (1058,461 → 746,413 → 509,335) oraz ten sam czysty zapis audio
+  (monitor sinka znaleziony, Opus 48 kHz/2ch, brak błędów sinka);
 - spatial 5.1/7.1: sinki istnieją (2/6/8ch), ale ta konkretna sesja
   klienta negocjowała stereo — dźwięk przestrzenny wymaga klienta
   z ustawionym wyjściem 5.1/7.1.
