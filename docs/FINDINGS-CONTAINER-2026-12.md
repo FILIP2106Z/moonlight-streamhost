@@ -84,3 +84,66 @@ Wtedy Sunshine znajduje istniejący sink i tylko ustawia go jako domyślny.
 -_realne_ FPS streamu (wyjście ustawiane na 120 Hz ≠ zmierzone 120 fps)
 - Hyprland i HDR (brak binarki w Ubuntu 22.04), distro inne niż Ubuntu,
   input Wayland+seatd na natywnej VM z systemd
+
+---
+
+## Rozwiązanie wdrożone (2026-12-15)
+
+### Audio (uniwersalne, w tym spatial 5.1/7.1)
+
+Nowy helper `scripts/streamhost-audio.sh` (instalowany do `/usr/local/bin`
+we wszystkich trybach):
+
+- startuje sesyjny D-Bus → pipewire → (czeka na socket) → wireplumber →
+  pipewire-pulse, w tej kolejności (inaczej wireplumber umiera);
+- **naprawiony bug D-Busa**: `dbus-daemon … --print-address --print-pid`
+  pada na dbusie 1.12 (`Invalid file descriptor: "--print-pid"`) — sesje
+  nigdy nie miały busa, dlatego wireplumber nie żył. Poprawna forma:
+  bez `--fork`, `--print-address=1` do pliku + `setsid`;
+- idempotentnie tworzy sinki `sink-sunshine-stereo` (2ch),
+  `sink-sunshine-surround51` (6ch), `sink-sunshine-surround71` (8ch).
+  Klucz: **jawne mapy kanałów** (`front-left,front-right,…`) — forma
+  `channel_map=5.1` pipewire-pulse odrzuca (`Invalid argument`).
+  Fallback bez module-load: `pw-cli create-node support.null-audio-sink`;
+- tryb `--sinks-only` dla systemowego PulseAudio (natywny Xorg: ExecStartPre
+  w unitcie Sunshine) — ten sam zestaw sinków, spatial audio od razu;
+- bootstrap instaluje rolę `pactl` (pulseaudio-utils/libpulse) — wcześniej
+  `pactl` w instalacji Wayland/kontener po prostu brakowało.
+
+Dowód na żywo: `pactl list short sinks` = 3 sinki Sunshine (2/6/8ch),
+monitory źródeł istnieją, `set-default-sink sink-sunshine-stereo` OK,
+wireplumber zostaje przy życiu po naprawie D-Busa.
+
+### Input w kontenerze: Xvfb + XTest (omijamy evdev całkowicie)
+
+- Sunshine w sesji X11 wstrzykuje mysz/klawiaturę przez **XTest** —
+  bez `/dev/uinput`, `/dev/input`, seatd i VT. Dowód mechanizmu: `xdotool`
+  (te same wywołania XTest) porusza kursorem Xvfb i wpisuje tekst do
+  xterm (zrzut `xwd` pokazał `XTEST-KEYBOARD-OK` w terminalu).
+- Kontenerowy start Xorg w bootstrapie używa teraz **Xvfb `:99`**
+  (czysty userspace, użytkownik `streamhost`) zamiast Xorg dummy jako
+  root (ten wymaga VT i w Dockerze nie wstaje); fallback na legacy Xorg :0.
+- **Pułapki traya Qt znalezione po drodze** (każda zabija czysty start X11):
+  1. brak pluginu platformy `xcb` — potrzebny pakiet `qt6-qpa-plugins`
+     (Debian/Ubuntu; Fedora `qt6-qtbase-gui`, Arch `qt6-base`) — dodany
+     jako rola `qpa` w trybie xorg;
+  2. brak `org.kde.StatusNotifierWatcher` na sesyjnym D-Busie — repo ma
+     teraz `scripts/streamhost-sni.py` (minimalny watcher, python3-dbus),
+     startowany w skrypcie kontenerowym przed Sunshine.
+- Dodatkowo: `python3-xlib` poller kursora (`query_pointer`) służy jako
+  niezależny dowód ruchu myszą klienta Moonlight (czeka na test z klientem).
+
+### Co oznacza dla wyboru trybu
+
+- **Kontener + input**: tryb Xorg (domyślny, bez `--desktop`) → Xvfb/XTest.
+  Urządzenia hosta potrzebne: tylko `/dev/dri` (NVENC). `/dev/uinput`
+  i `/dev/input` **niepotrzebne**.
+- **Kontener + Wayland**: obraz działa, input martwy (seat/VT/seccomp)
+  — bez zmian, patrz sekcje wyżej.
+- **Natywnie (VM/bare metal)**: bez zmian — Xorg/XTest albo Wayland+seatd.
+
+### Do potwierdzenia z prawdziwym klientem Moonlight (kolejny krok)
+
+Połączenie do działającego hosta Xvfb+XTest, ruch myszą + pisanie
+w xterm, nasłuch dźwięku (stereo i — jeśli klient oferuje — 5.1/7.1)
+oraz brak błędów sinka w logu Sunshine. Wynik dopisać tutaj po teście.

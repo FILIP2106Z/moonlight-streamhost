@@ -98,8 +98,30 @@ else
 fi
 
 sec "Audio"
-PULSE_SERVER="unix:${RUNDIR}/pulse/native" pactl info 2>&1 | grep -E 'Default Sink|Default Source' \
-  || { [ -S /run/pulse/native ] && PULSE_SERVER=unix:/run/pulse/native pactl info 2>&1 | grep -E 'Default Sink|Default Source'; }
+if have pactl; then
+  PSRV=""
+  for cand in "unix:${RUNDIR}/pulse/native" "unix:/run/pulse/native"; do
+    if [ -S "${cand#unix:}" ] && PULSE_SERVER="$cand" pactl info >/dev/null 2>&1; then
+      PSRV="$cand"; break
+    fi
+  done
+  if [ -n "$PSRV" ]; then
+    PULSE_SERVER="$PSRV" pactl info 2>&1 | grep -E 'Default Sink|Default Source' || true
+    printf 'sinki Sunshine: '
+    for s in sink-sunshine-stereo sink-sunshine-surround51 sink-sunshine-surround71; do
+      if PULSE_SERVER="$PSRV" pactl list short sinks 2>/dev/null | awk '{print $2}' | grep -qx "$s"; then
+        printf '%s OK  ' "$s"
+      else
+        printf '%s BRAK  ' "$s"
+      fi
+    done
+    echo "(BRAK = stream niemy dla tego trybu; naprawia streamhost-audio.sh / ponowna instalacja)"
+  else
+    echo "brak serwera audio (pactl info nie odpowiada na żadnym sockecie)"
+  fi
+else
+  echo "brak pactl w systemie (pakiet pulseaudio-utils / libpulse) — audio niediagnostyczne"
+fi
 
 sec "Porty Sunshine"
 ss -tlnp 2>/dev/null | grep -E '4798|4799' || echo "brak nasłuchu!"

@@ -121,33 +121,51 @@ if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && have dbus-daemon; then
   pkill -u "$(id -u)" -f "dbus-daemon.*unix:path=$RUNDIR/bus" 2>/dev/null || true
   pkill -u "$(id -u)" -f "dbus-daemon.*$RUNDIR/at-spi"     2>/dev/null || true
   rm -f "$RUNDIR/bus"
-  if dbus_out="$(dbus-daemon --session --address="unix:path=$RUNDIR/bus" \
-        --fork --print-address --print-pid 9>&- 2>>"$LOG")"; then
-    DBUS_SESSION_BUS_ADDRESS="$(printf '%s\n' "$dbus_out" | head -1)"
-    DBUS_PID="$(printf '%s\n' "$dbus_out" | tail -1)"
+  # UWAGA (dbus 1.12, np. Ubuntu 22.04): nagie --print-address/--print-pid
+  # są parsowane jako argument-deskryptor i daemon pada ("Invalid file
+  # descriptor"). Działa forma bez --fork: adres trafia do pliku, a demon
+  # zostaje w tle pod setsid (ten sam wzorzec co w streamhost-audio.sh).
+  rm -f "$RUNDIR/dbus.addr"
+  setsid dbus-daemon --session --address="unix:path=$RUNDIR/bus" \
+    --print-address=1 >"$RUNDIR/dbus.addr" 2>>"$LOG" 9>&- &
+  for _ in $(seq 1 25); do
+    [ -S "$RUNDIR/bus" ] && [ -s "$RUNDIR/dbus.addr" ] && break
+    sleep 0.2
+  done
+  if [ -S "$RUNDIR/bus" ] && [ -s "$RUNDIR/dbus.addr" ]; then
+    DBUS_SESSION_BUS_ADDRESS="$(head -1 "$RUNDIR/dbus.addr")"
     export DBUS_SESSION_BUS_ADDRESS
-    msg "dbus: $DBUS_SESSION_BUS_ADDRESS (pid $DBUS_PID)"
+    DBUS_PID="$(pgrep -u "$(id -u)" -f "dbus-daemon.*unix:path=$RUNDIR/bus" | head -1 || true)"
+    msg "dbus: $DBUS_SESSION_BUS_ADDRESS (pid ${DBUS_PID:-?})"
   else
     msg "dbus: nie udało się uruchomić (aplikacje bez portali nadal zadziałają)"
     unset DBUS_SESSION_BUS_ADDRESS
   fi
 fi
 
-# --- audio: PipeWire w sesji użytkownika (jeśli jest) -----------------------
-if have pipewire && have pipewire-pulse; then
+# --- audio: PipeWire w sesji użytkownika + sinki Sunshine -------------------
+# Logikę (dbus, pipewire, wireplumber, pipewire-pulse oraz sinki
+# sink-sunshine-stereo / -surround51 / -surround71) robi wspólny helper
+# streamhost-audio.sh — ten sam działa w kontenerze (tryb Xvfb) i przy
+# systemowym PulseAudio (--sinks-only). Fallback poniżej jest na wypadek
+# uruchomienia sesji prosto z repo bez instalacji helpera.
+if [ -x /usr/local/bin/streamhost-audio.sh ]; then
+  /usr/local/bin/streamhost-audio.sh >>"$LOG" 2>&1 9>&- || true
+  [ -S "$RUNDIR/pulse/native" ] && export PULSE_SERVER="unix:$RUNDIR/pulse/native"
+elif have pipewire && have pipewire-pulse; then
   pgrep -u "$(id -u)" -x pipewire       >/dev/null 2>&1 || { pipewire       >>"$LOG" 2>&1 & } 9>&-
   have wireplumber && { pgrep -u "$(id -u)" -x wireplumber >/dev/null 2>&1 || { wireplumber >>"$LOG" 2>&1 & } 9>&-; }
   pgrep -u "$(id -u)" -x pipewire-pulse >/dev/null 2>&1 || { pipewire-pulse >>"$LOG" 2>&1 & } 9>&-
   export PULSE_SERVER="unix:$RUNDIR/pulse/native"
   for _ in $(seq 1 50); do pactl info >/dev/null 2>&1 && break; sleep 0.2; done
   if pactl info >/dev/null 2>&1; then
-    pactl load-module module-null-sink sink_name=virtual_speaker \
-      sink_properties=device.description=VirtualSpeaker format=s16le rate=48000 channels=2 \
+    pactl load-module module-null-sink sink_name=sink-sunshine-stereo \
+      sink_properties=device.description=SunshineStereo format=s16le rate=48000 channels=2 \
       >/dev/null 2>&1 || true
-    pactl set-default-sink virtual_speaker >/dev/null 2>&1 || true
-    msg "audio: PipeWire + virtual_speaker"
+    pactl set-default-sink sink-sunshine-stereo >/dev/null 2>&1 || true
+    msg "audio: PipeWire + sink-sunshine-stereo (fallback bez helpera)"
   else
-    msg "audio: PipeWire nie odpowiada — sprawdź $LOG"
+    msg "audio: PipeWire nie odpowiada — sprawdź $LOG (pakiet pactl jest wymagany)"
   fi
 elif [ -S /run/pulse/native ]; then
   export PULSE_SERVER="unix:/run/pulse/native"

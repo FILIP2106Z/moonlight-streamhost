@@ -9,10 +9,10 @@ powie dokładnie czego brakuje, zamiast kończyć się tajemniczym błędem.
 | Zasób | Do czego | Co się dzieje bez tego |
 |---|---|---|
 | `--gpus all` (albo `--device /dev/dri`) | akceleracja GPU, NVENC/VAAPI | brak sprzętowego kodowania, `glxinfo` nie działa |
-| `--device /dev/uinput` | wirtualny pad i klawiatura | **brak sterowania w Moonlight** (obraz jest, input nie) |
-| `--device /dev/input` | urządzenia wejścia dla kompozytora | Wayland: kompozytor nie czyta wirtualnych inputów Sunshine |
+| `--device /dev/uinput` | wirtualny pad i klawiatura (**tylko ścieżka evdev**: Wayland/xorg natywny) | w trybie Wayland: **brak sterowania** (obraz jest, input nie). W trybie kontenerowym Xvfb/XTest **niepotrzebne** |
+| `--device /dev/input` | urządzenia wejścia dla kompozytora (ścieżka evdev) | Wayland: kompozytor nie czyta wirtualnych inputów Sunshine. Xvfb/XTest: niepotrzebne |
 | `--device /dev/net/tun` + `--cap-add NET_ADMIN` | Tailscale | brak dostępu zdalnego (zostaje sieć lokalna) |
-| `--device /dev/snd` (opcjonalnie) | audio | brak dźwięku |
+| `--device /dev/snd` (opcjonalnie) | audio | niepotrzebne — dźwięk robi wirtualny stos PipeWire w kontenerze (sinki Sunshine stereo/5.1/7.1), patrz niżej |
 
 Kontener **nie potrzebuje** systemd. Jeśli PID 1 nie jest systemd, bootstrap
 zamiast unitów generuje `streamhost-start.sh` / `streamhost-stop.sh`.
@@ -132,6 +132,52 @@ docker exec -it streamhost bash -lc '. /run/streamhost/session.env && swaymsg -t
 Uwaga: `stream-mode.sh` przy capture `wlr` ustawia **2× FPS klienta** na wyjściu
 (120 fps streamu → 240 Hz wirtualnego monitora), więc wariant 4K@120 wymaga
 sprawnego GPU; na samym CPU to nie wyjdzie.
+
+## Input w kontenerze: Xvfb + XTest (ścieżka zalecana do sterowania)
+
+W kontenerze nieprzywilejowanym evdev jest martwy niezależnie od repo:
+seccomp/cgroup odrzuca otwarcie `/dev/uinput` (nawet rootowi), a brak VT
+uniemożliwia aktywację seat dla backendu libinput. Dowody i pełny audyt:
+[docs/FINDINGS-CONTAINER-2026-12.md](FINDINGS-CONTAINER-2026-12.md).
+
+Obejście: **tryb Xorg w kontenerze nie używa już Xorg dummy jako root**,
+tylko **Xvfb `:99`** (czysty userspace, użytkownik `streamhost`). Sunshine
+w sesji X11 wstrzykuje mysz i klawiaturę przez **XTest** — protokół X,
+zupełnie bez `/dev/uinput`, `/dev/input`, seatd i VT. Kontener potrzebuje
+wtedy tylko `--device /dev/dri` (NVENC); urządzenia wejścia hosta są zbędne.
+
+```bash
+# instalacja w kontenerze: tryb Xorg jest domyślny (bez --desktop)
+docker exec -it streamhost bash -lc 'cd /opt/streamhost && ./bootstrap.sh --skip-driver'
+docker exec -it streamhost /usr/local/bin/streamhost-start.sh
+# wynik: streamhost: X=99(ok) sunshine=ok
+```
+
+Uwagi praktyczne (każda z tych pułapek zabija czysty start X11 — wszystkie
+są obsłużone w bootstrapie):
+
+- plugin Qt `xcb` (`qt6-qpa-plugins` / `qt6-qtbase-gui` / `qt6-base`) —
+  bez niego Sunshine pada przy starcie traya;
+- `org.kde.StatusNotifierWatcher` — repo dostarcza minimalny watcher
+  (`scripts/streamhost-sni.py`, wymaga `python3-dbus`);
+- Xvfb to software'owy framebuffer: capture X11 kopiuje klatki przez CPU,
+  więc realne FPS przy 1080p bywają niższe niż w trybie Wayland/KMS.
+  Input (XTest) działa niezależnie od tego.
+
+## Audio w kontenerze (stereo + spatial 5.1/7.1)
+
+Dźwięk nie wymaga `--device /dev/snd`: `streamhost-start.sh` (i sesja
+Wayland) uruchamia stos PipeWire użytkownika sesji przez
+`scripts/streamhost-audio.sh`, który wstępnie tworzy sinki Sunshine
+`sink-sunshine-stereo`, `sink-sunshine-surround51`,
+`sink-sunshine-surround71` (z jawnymi mapami kanałów — forma `5.1`/`7.1`
+jest przez pipewire-pulse odrzucana). Klient Moonlight wybiera sink
+zgodnie ze swoją konfiguracją audio (stereo/5.1/7.1). Weryfikacja:
+
+```bash
+docker exec -it streamhost bash -lc \
+  'XDG_RUNTIME_DIR=/run/streamhost PULSE_SERVER=unix:/run/streamhost/pulse/native pactl list short sinks'
+```
 
 ## Architektura a kontener
 

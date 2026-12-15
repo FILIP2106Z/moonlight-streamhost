@@ -532,7 +532,16 @@ if [ "$DISPLAY_MODE" = xorg ]; then
   add_role glxinfo  mesa-utils            mesa-demos            Mesa-demo-x
   add_role openbox  openbox
   add_role xterm    xterm
+  # Xvfb: kontenerowy serwer X bez VT/logind (ścieżka inputu przez XTest).
+  add_role xvfb     xvfb                  xorg-x11-server-Xvfb  xorg-server-xvfb
+  # Pluginy platform Qt6 (xcb/minimal/offscreen): bez libqxcb.so Sunshine
+  # w trybie X11 pada na starcie traya ("Could not find plugin xcb").
+  add_role qpa      qt6-qpa-plugins       qt6-qtbase-gui        qt6-base
+  # python3-dbus: minimalny StatusNotifierWatcher (tray Sunshine, tryb X11).
+  add_role pydbus   python3-dbus          python3-dbus          python-dbus
 fi
+# pactl jest wymagany przez streamhost-audio.sh (sinki Sunshine) i sesję
+add_role pactl    pulseaudio-utils    pulseaudio-utils    libpulse
 add_role dbus     dbus-x11              dbus-tools            dbus        dbus-1
 add_role ffmpeg   ffmpeg
 add_role curl     curl
@@ -698,6 +707,7 @@ setup_wayland_desktop() {
   dreq qt-wayland qt6-wayland    # Sunshine (Qt) pada bez tego pluginu platformy Wayland
   dadd polkit     hyprpolkitagent lxpolkit polkit-gnome
   dadd seatd      seatd    # dostawca seat dla backendu libinput (input z Moonlighta)
+  dadd pactl      pulseaudio-utils libpulse  # pactl dla streamhost-audio.sh (sinki Sunshine)
   dadd inter      fonts-inter rsms-inter-fonts inter-font
   dadd emoji      fonts-noto-color-emoji
   dadd hypr-tools hypridle hyprlock
@@ -1254,7 +1264,7 @@ EOF
 else
   AUDIO_SKIP=0
   if [ "$PROFILE" = container ] && [ "$HAS_SYSTEMD" -eq 0 ]; then
-    warn "audio: brak serwera audio w kontenerze — pomijam (dodaj --device /dev/snd i uruchom pipewire/pulseaudio)"
+    warn "audio: brak systemowego serwera audio w kontenerze — sinki Sunshine utworzy streamhost-audio.sh przy starcie (streamhost-start.sh)"
     AUDIO_SKIP=1
   elif pkg_has pipewire; then
     # PipeWire jest domyślny na Ubuntu 24.04+/Fedora — nie dokładaj pulseaudio obok niego
@@ -1556,6 +1566,9 @@ Environment=PULSE_COOKIE=/dev/null
 ExecStartPre=/bin/mkdir -p /run/user/0
 ExecStartPre=/bin/chmod 700 /run/user/0
 ExecStartPre=/bin/sh -c 'until [ -e /tmp/.X11-unix/X0 ]; do sleep 0.3; done'
+# Sinki Sunshine (stereo/5.1/7.1) na systemowym PulseAudio — wstępne
+# utworzenie omija odmowy module-load i daje spatial audio od razu.
+ExecStartPre=/usr/local/bin/streamhost-audio.sh --sinks-only
 ExecStart=/usr/bin/dbus-run-session -- /usr/bin/sunshine
 Restart=on-failure
 RestartSec=3
@@ -1666,6 +1679,22 @@ info "NIE używaj --advertise-exit-node (AUP dostawcy + niepotrzebne)."
 # =============================================================================
 #  10/11 Start usług
 # =============================================================================
+# Helpery runtime niezależne od trybu wyświetlania: audio (PipeWire +
+# sinki Sunshine stereo/5.1/7.1) oraz minimalny watcher SNI dla traya
+# Sunshine w trybie X11. Instalowane miękko (awaria pobierania = ostrzeżenie,
+# nie śmierć instalacji) — w przeciwieństwie do fetch_helper.
+for _helper in streamhost-audio.sh streamhost-sni.py; do
+  if [ -f "$(dirname "$0")/scripts/$_helper" ]; then
+    install -m 0755 "$(dirname "$0")/scripts/$_helper" "/usr/local/bin/$_helper" \
+      || warn "helper $_helper nie zainstalował się"
+  elif curl -fsSL --max-time 90 -o "/usr/local/bin/$_helper" \
+        "$REPO_RAW/scripts/$_helper" && chmod 0755 "/usr/local/bin/$_helper"; then
+    info "helper $_helper pobrany"
+  else
+    warn "helper $_helper niedostępny — audio/tray mogą działać niepełnie (ponów instalację)"
+  fi
+done
+
 log "10/11 Start usług"
 if [ "$HAS_SYSTEMD" -eq 1 ]; then
   systemctl daemon-reload
@@ -1733,22 +1762,73 @@ EOS
   else
     cat > /usr/local/bin/streamhost-start.sh <<'EOS'
 #!/usr/bin/env bash
-# Start bez systemd (kontener / brak PID 1 systemd)
+# Start bez systemd (kontener): Xvfb + audio (PipeWire) + openbox + Sunshine
+# Dlaczego Xvfb, a nie Xorg dummy? Xorg wymaga VT/roota i w Dockerze zwykle
+# nie wstaje; Xvfb to czysty userspace. Input w sesji X11 Sunshine wstrzykuje
+# przez XTest (protokół X) — bez /dev/uinput, bez /dev/input i bez seatd,
+# więc działa także tam, gdzie kontener blokuje evdev (seccomp/cgroup).
 set -u
-mkdir -p /tmp/.X11-unix /run/user/0; chmod 700 /run/user/0
-pgrep -f 'Xorg :0' >/dev/null || { setsid /usr/lib/xorg/Xorg :0 -config /etc/X11/xorg.conf -logfile /var/log/Xorg.0.log -nolisten tcp >/dev/null 2>&1 & }
-for _ in $(seq 1 30); do [ -e /tmp/.X11-unix/X0 ] && break; sleep 0.5; done
-pgrep -x openbox >/dev/null || { DISPLAY=:0 setsid openbox >/dev/null 2>&1 & }
-pgrep -x sunshine >/dev/null || { DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/0 setsid sunshine >/var/log/sunshine.log 2>&1 & }
-echo "streamhost: X=$([ -e /tmp/.X11-unix/X0 ] && echo ok || echo fail) sunshine=$(pgrep -x sunshine >/dev/null && echo ok || echo fail)"
+RUNDIR=/run/streamhost
+mkdir -p "$RUNDIR" /tmp/.X11-unix
+chown __SH_USER__:__SH_USER__ "$RUNDIR" 2>/dev/null || true
+chmod 700 "$RUNDIR"
+
+DISPLAYNUM=99
+if command -v Xvfb >/dev/null 2>&1; then
+  DISPLAY=":$DISPLAYNUM"
+  pgrep -f "Xvfb :$DISPLAYNUM" >/dev/null || \
+    runuser -u __SH_USER__ -- env HOME=__SH_HOME__ XDG_RUNTIME_DIR="$RUNDIR" \
+      setsid Xvfb ":$DISPLAYNUM" -screen 0 __RES_W__x__RES_H__x24 -nolisten tcp \
+      >>/var/log/xvfb.log 2>&1 &
+else
+  # Fallback legacy: Xorg :0 jako root (może nie wstać bez VT).
+  DISPLAY=":0"; DISPLAYNUM=0
+  pgrep -f 'Xorg :0' >/dev/null || { setsid /usr/lib/xorg/Xorg :0 -config /etc/X11/xorg.conf -logfile /var/log/Xorg.0.log -nolisten tcp >/dev/null 2>&1 & }
+fi
+for _ in $(seq 1 40); do [ -e "/tmp/.X11-unix/X$DISPLAYNUM" ] && break; sleep 0.5; done
+export DISPLAY
+
+# Audio sesji użytkownika: D-Bus + PipeWire + sinki Sunshine (stereo/5.1/7.1)
+if [ -x /usr/local/bin/streamhost-audio.sh ]; then
+  runuser -u __SH_USER__ -- env HOME=__SH_HOME__ XDG_RUNTIME_DIR="$RUNDIR" \
+    /usr/local/bin/streamhost-audio.sh >>/var/log/streamhost-audio.log 2>&1 || true
+fi
+DBUS_ADDR="$(cat "$RUNDIR/dbus.addr" 2>/dev/null || true)"
+
+# Minimalny StatusNotifierWatcher: tray Qt Sunshine nie może zabić procesu
+if [ -x /usr/local/bin/streamhost-sni.py ] && ! pgrep -u __SH_USER__ -f streamhost-sni.py >/dev/null; then
+  runuser -u __SH_USER__ -- env HOME=__SH_HOME__ XDG_RUNTIME_DIR="$RUNDIR" \
+    DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDR" \
+    setsid python3 /usr/local/bin/streamhost-sni.py >>/var/log/streamhost-sni.log 2>&1 &
+fi
+
+runuser -u __SH_USER__ -- env HOME=__SH_HOME__ DISPLAY="$DISPLAY" xsetroot -solid '#1b1b24' >/dev/null 2>&1 || true
+pgrep -u __SH_USER__ -x openbox >/dev/null || \
+  runuser -u __SH_USER__ -- env HOME=__SH_HOME__ DISPLAY="$DISPLAY" XDG_RUNTIME_DIR="$RUNDIR" \
+    setsid openbox >>/var/log/openbox.log 2>&1 &
+
+# Sunshine jako użytkownik sesji: input XTest i audio PipeWire bez roota
+if ! pgrep -u __SH_USER__ -x sunshine >/dev/null; then
+  runuser -u __SH_USER__ -- env HOME=__SH_HOME__ XDG_RUNTIME_DIR="$RUNDIR" DISPLAY="$DISPLAY" \
+    DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDR" \
+    PULSE_SERVER="unix:$RUNDIR/pulse/native" PULSE_COOKIE=/dev/null \
+    setsid sunshine >>/var/log/sunshine.log 2>&1 &
+fi
+for _ in $(seq 1 40); do ss -tln 2>/dev/null | grep -q ':47989' && break; sleep 0.5; done
+echo "streamhost: X=$DISPLAYNUM($([ -e "/tmp/.X11-unix/X$DISPLAYNUM" ] && echo ok || echo fail)) sunshine=$(pgrep -u __SH_USER__ -x sunshine >/dev/null && echo ok || echo fail)"
 EOS
     cat > /usr/local/bin/streamhost-stop.sh <<'EOS'
 #!/usr/bin/env bash
-pkill -x sunshine 2>/dev/null || true
-pkill -x openbox 2>/dev/null || true
+pkill -u __SH_USER__ -x sunshine 2>/dev/null || true
+pkill -u __SH_USER__ -x openbox 2>/dev/null || true
+pkill -u __SH_USER__ -f streamhost-sni.py 2>/dev/null || true
+pkill -u __SH_USER__ -f 'Xvfb :99' 2>/dev/null || true
 pkill -f 'Xorg :0' 2>/dev/null || true
 echo "streamhost: zatrzymane"
 EOS
+    sed -i -e "s|__SH_USER__|$SH_USER|g" -e "s|__SH_HOME__|$SH_HOME|g" \
+           -e "s|__RES_W__|$RES_W|g" -e "s|__RES_H__|$RES_H|g" \
+           /usr/local/bin/streamhost-start.sh /usr/local/bin/streamhost-stop.sh
   fi
   chmod 0755 /usr/local/bin/streamhost-start.sh /usr/local/bin/streamhost-stop.sh
   /usr/local/bin/streamhost-start.sh || warn "start bez systemd nie powiódł się"
