@@ -1,0 +1,86 @@
+# FINDINGS — kontener (Ubuntu 22.04, sway, RTX A4000) — audyt 2026-12-14/15
+
+> Maszyna testowa jest jednorazowa (nie da się jej zatrzymać, tylko usunąć),
+> więc ustalenia zapisujemy tu na bieżąco i wypychamy na `main`. Repo jest
+> źródłem prawdy; odtworzenie środowiska: `docs/INSTALL.md`.
+
+## Input w kontenerze typu „ten” — niemożliwy przez evdev/uinput (dowody)
+
+Trzy niezależne blokady, żadna nie jest błędem repo:
+
+1. `/dev/uinput` nie da się otworzyć **nawet jako root**
+   (`Operation not permitted`, EPERM), mimo node `crw-rw-rw- root input`.
+   `Seccomp: 2` (filtr aktywny), zestaw capability bez `CAP_SYS_ADMIN`
+   (posiadane m.in. `CHOWN DAC_OVERRIDE KILL SETGID SETUID NET_BIND_SERVICE SYS_CHROOT MKNOD SETFCAP`).
+   Sunshine w logu: `Failed to gain CAP_SYS_ADMIN`.
+2. Brak **seat/VT**: bez systemd/logind i bez VT backend libinput nie wstanie.
+   seatd (binarka obecna) nie działa, brak `/run/seatd.sock`; sway z
+   `WLR_BACKENDS=headless,libinput` pada (`failed to add backend 'libinput'`),
+   sesja wraca do samego `headless` — obraz jest, inputu nie ma
+   (`swaymsg get_inputs` = 0 urządzeń).
+3. `/dev/input` w kontenerze praktycznie pusty (brak `by-id/`).
+
+Wniosek: w kontenerze nieprzywilejowanym z tym profilem seccomp **żadne**
+uprawnienia/grupy/udev nie naprawią evdev — kernel odrzuca samo otwarcie.
+
+## Obejście inputu: XTest zamiast uinput (hipoteza do potwierdzenia na żywo)
+
+Analiza stringów `/usr/bin/sunshine` pokazuje **oba** backendy inputu:
+
+- evdev: klasy `UinputMouse/UinputKeyboard/UinputGamepad/...`, ścieżki `/dev/input`
+- X11: `XTestFakeButtonEvent`, komunikaty `XTest keyboard ...`
+
+Czyli przy sesji X11 Sunshine wstrzykuje input przez **XTest** (czysty
+protokół X, połączenie do serwera X) — bez `/dev/uinput`, bez `/dev/input`,
+bez seatd/VT. Xvfb (unprivileged X server) w kontenerze spełnia te wymagania.
+Plan testu: Xvfb `:99` + WM + Sunshine z `capture=x11` (ten sam katalog
+konfiguracyjny = sparowanie Moonlighta zostaje), dowód: zmiana
+`xdotool getmouselocation` po ruchu myszą klienta.
+
+## Audio — przyczyny i nazwy sinków Sunshine
+
+Log Sunshine przy połączeniu klienta:
+
+```
+Error: Couldn't set default-sink [sink-sunshine-stereo]: Not supported
+Error: Unable to initialize audio capture. The stream will not have audio.
+```
+
+Nazwy sinków wyjęte ze stringów binarki Sunshine (istotne dla spatial audio):
+
+- `sink-sunshine-stereo`
+- `sink-sunshine-surround51`  (5.1)
+- `sink-sunshine-surround71`  (7.1)
+
+Ustalenia na żywo w kontenerze:
+
+- demony `pipewire` i `pipewire-pulse` działają, ale **wireplumber nie żyje**
+  (sesja loguje `audio: PipeWire nie odpowiada`);
+- **brakuje binarki `pactl`** w instalacji Wayland — skrypt sesji zakłada,
+  że jest (petla `pactl info` nigdy się nie udaje, sink `virtual_speaker`
+  nigdy nie powstaje);
+- Sunshine przy starcie próbuje **utworzyć** sink przez load-module
+  (`null-sink args: sink-sunshine-st...` w stringach) i dostaje od
+  pipewire-pulse `Not supported`.
+
+Plan naprawy (uniwersalnej): pakiet z `pactl` w roli obowiązkowej dla trybu
+Wayland; sesja/idempotentnie wstępnie tworzy sinki o powyższych nazwach
+(stereo + 5.1 + 7.1) — przez `pactl load-module module-null-sink`, a gdy
+backend odmówi module-load — przez `pw-cli create-node support.null-audio-sink`.
+Wtedy Sunshine znajduje istniejący sink i tylko ustawia go jako domyślny.
+
+## Co w tym środowisku działa (potwierdzone)
+
+- Moonlight łączy się (`CLIENT CONNECTED`, `New streaming session started`),
+  capture `wlr`, enkoder `hevc_nvenc` (i `h264_nvenc` wykryty), ~15 Mb/s
+- sway headless 1920×1080 @120 Hz, tapeta Material You + waybar, `grim` działa
+- `stream-mode.sh`: tryb przestawia się wg klienta, `--reset` OK, exit 0 także
+  przy niedostępnym kompozytorze (prep-cmd nie zabija już sesji)
+- GPU RTX A4000 widoczna, `/dev/dri` przepięte; Tailscale aktywny
+- SSH/porty Sunshine 47984/47989/47990/48010 słuchają; WebUI localhost = 401
+
+## Czego nie zmierzono / brak dowodu
+
+-_realne_ FPS streamu (wyjście ustawiane na 120 Hz ≠ zmierzone 120 fps)
+- Hyprland i HDR (brak binarki w Ubuntu 22.04), distro inne niż Ubuntu,
+  input Wayland+seatd na natywnej VM z systemd
