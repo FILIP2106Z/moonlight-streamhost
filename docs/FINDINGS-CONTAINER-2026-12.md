@@ -179,3 +179,22 @@ sesją aplikacji Desktop/Terminal/Xonotic) woła teraz
 `streamhost-audio.sh --sinks-only`, który odtwarza brakujące sinki.
 Udowodnione symulacją: ręczne `pactl unload-module` sinka 7.1,
 potem jeden przebieg prep-cmd → sink odtworzony (nowy id), exit 0.
+
+**Regeneracja maszyny z samego repo (2026-12-15, 00:14–00:16 UTC)** —
+cały stan odtworzony przez `bootstrap.sh --skip-driver` (rc=0,
+`--check` wcześniej czysty): krok 10 wygenerował
+`/usr/local/bin/streamhost-start.sh` (Xvfb `:99`) i uruchomił go
+idempotentnie. Potem pełny cykl `streamhost-stop.sh` →
+`streamhost-start.sh` wyłącznie wygenerowanymi skryptami: nowy Xvfb,
+watcher `streamhost-sni.py` z repo przejął
+`org.kde.StatusNotifierWatcher`, openbox, Sunshine (porty
+47984/47989/47990 słuchają, Web UI odpowiada 401, `hevc_nvenc` OK),
+sinki stereo/5.1/7.1 obecne (verify.sh: audio 3/3 OK). Kredensjały
+i parowanie użytkownika `streamhost` nietknięte — wpis
+„New credentials" w logu bootstrapa pochodzi z osobnego testowego
+Sunshine roota (test NVENC: OK). Dwa niegroźne artefakty tej
+hybrydowej maszyny testowej: ostrzeżenie traya Qt przy starcie X11
+(„System tray is not initialized") — kosmetyczne, poprzedni proces
+z tym samym wpisem obsługiwał sesję klienta; oraz stary sway
+z sesji Wayland wciąż działający obok Xvfb (verify.sh pokazuje
+wtedy tryb wayland — na czystej instalacji działa jeden stos).
