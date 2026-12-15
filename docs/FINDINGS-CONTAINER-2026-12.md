@@ -131,7 +131,7 @@ wireplumber zostaje przy życiu po naprawie D-Busa.
      teraz `scripts/streamhost-sni.py` (minimalny watcher, python3-dbus),
      startowany w skrypcie kontenerowym przed Sunshine.
 - Dodatkowo: `python3-xlib` poller kursora (`query_pointer`) służy jako
-  niezależny dowód ruchu myszą klienta Moonlight (czeka na test z klientem).
+  niezależny dowód ruchu myszą klienta Moonlight.
 
 ### Co oznacza dla wyboru trybu
 
@@ -142,8 +142,38 @@ wireplumber zostaje przy życiu po naprawie D-Busa.
   — bez zmian, patrz sekcje wyżej.
 - **Natywnie (VM/bare metal)**: bez zmian — Xorg/XTest albo Wayland+seatd.
 
-### Do potwierdzenia z prawdziwym klientem Moonlight (kolejny krok)
+### POTWIERDZONE z prawdziwym klientem Moonlight (2026-12-15, ~00:10 UTC)
 
-Połączenie do działającego hosta Xvfb+XTest, ruch myszą + pisanie
-w xterm, nasłuch dźwięku (stereo i — jeśli klient oferuje — 5.1/7.1)
-oraz brak błędów sinka w logu Sunshine. Wynik dopisać tutaj po teście.
+Użytkownik połączył się Moonlightem do hosta Xvfb/XTest i potwierdził
+działanie („kurwa działa"). Dowody z tej samej sesji (log Sunshine
+X11, `/home/streamhost/.config/sunshine/sunshine.log`):
+
+- `00:10:40.448 CLIENT CONNECTED` → `Screencasting with X11`,
+  enkoder `hevc_nvenc`, bitrate ~15 Mb/s, sesja do `00:10:46.210`;
+- **mysz działa**: niezależny poller `query_pointer` widział w oknie
+  sesji ruch kursora Xvfb (960,540 → 631,340 → 829,458 → 927,489…),
+  synchronicznie z połączeniem klienta — to nie `xdotool`;
+- **audio działa (stereo)**: `Found default monitor by name:
+  sink-sunshine-stereo.monitor` + `Opus initialized: 48 kHz,
+  2 channels` — i **zero** błędów `Couldn't set default-sink` /
+  `Unable to initialize audio capture` w sesji X11 (w sesji Wayland
+  te błędy były przy każdym połączeniu);
+- klawiatura przez XTest: udowodniona mechanicznie (`xdotool type`
+  w xterm, sekcja wyżej) i potwierdzona przez użytkownika; na zrzucie
+  po sesji w xterm był tylko wcześniejszy tekst testowy `xdotool`,
+  więc osobnego dowodu wpisania z klienta nie zachowano;
+- spatial 5.1/7.1: sinki istnieją (2/6/8ch), ale ta konkretna sesja
+  klienta negocjowała stereo — dźwięk przestrzenny wymaga klienta
+  z ustawionym wyjściem 5.1/7.1.
+
+Wniosek: w kontenerze nieprzywilejowanym **sterowanie działa przez
+Xvfb/XTest**, audio przez wstępnie utworzone sinki PipeWire — bez
+`/dev/uinput`, `/dev/input`, seatd i VT. Tryb Wayland w kontenerze
+zostaje bez inputu (patrz blokady wyżej); natywnie bez zmian.
+
+Uwaga do dalszych testów: po rozłączeniu klienta lista sinków
+zwróciła chwilowo pusty wynik (`pactl list short sinks` = []) —
+helper `streamhost-audio.sh` powinien je odtworzyć przy następnym
+starcie sesji; wymaga ponownej obserwacji, czy sinki są trwałe
+między sesjami Moonlight (jeśli znikają przy rozłączeniu, trzeba je
+tworzyć także w prep-cmd / przed każdą sesją).
