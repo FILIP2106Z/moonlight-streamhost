@@ -135,6 +135,10 @@ ensure_sunshine_sink() {  # $1=nazwa  $2=kanaly  $3=mapa kanalow (pulse)  $4=poz
 
 ensure_sunshine_sinks() {
   have pactl || { log "brak pactl (zainstaluj pulseaudio-utils / libpulse) — pomijam sinki"; return 0; }
+  # Tryb --sinks-only (prep-cmd, ExecStartPre): standardowe położenie socketa
+  if [ -z "${PULSE_SERVER:-}" ] && [ -S "$RUNDIR/pulse/native" ]; then
+    export PULSE_SERVER="unix:$RUNDIR/pulse/native"
+  fi
   if ! wait_audio_server; then
     log "serwer audio nie odpowiada (PULSE_SERVER=${PULSE_SERVER:-<domyślny>})"
     return 0

@@ -36,6 +36,16 @@ fi
 DEFAULT_MODE="${DEFAULT_MODE:-1920x1080_60}"
 
 msg() { printf '[stream-mode] %s\n' "$*"; }
+
+# Sinki Sunshine (stereo/5.1/7.1) potrafią zniknąć po rozłączeniu klienta
+# (cleanup Sunshine/PipeWire — zaobserwowane w kontenerze 2026-12-15).
+# prep-cmd wykonuje się przed każdą sesją, więc to jedyne gwarantowane
+# miejsce na ich odtworzenie. Helper jest idempotentny i zawsze exit 0.
+ensure_audio_sinks() {
+  if [ -x /usr/local/bin/streamhost-audio.sh ]; then
+    /usr/local/bin/streamhost-audio.sh --sinks-only >/dev/null 2>&1 || true
+  fi
+}
 save_state() { printf '%s\n' "$1" > "$STATE" 2>/dev/null || true; }
 
 # --- modeline awaryjny, gdy w systemie nie ma 'cvt' (wartości z cvt -r) ------
@@ -203,6 +213,8 @@ case "$W" in ''|*[!0-9]*) msg "zła szerokość: $W — pomijam zmianę trybu"; 
 case "$H" in ''|*[!0-9]*) msg "zła wysokość: $H — pomijam zmianę trybu"; exit 0 ;; esac
 [ "$FPS" -ge 24 ] 2>/dev/null || FPS=60
 [ "$FPS" -le 240 ] 2>/dev/null || FPS=240
+
+ensure_audio_sinks
 
 msg "klient: ${SUNSHINE_CLIENT_NAME:-?} -> ${W}x${H}@${FPS} Hz${SUNSHINE_CLIENT_HDR:+ HDR=$SUNSHINE_CLIENT_HDR}"
 

@@ -171,9 +171,11 @@ Xvfb/XTest**, audio przez wstępnie utworzone sinki PipeWire — bez
 `/dev/uinput`, `/dev/input`, seatd i VT. Tryb Wayland w kontenerze
 zostaje bez inputu (patrz blokady wyżej); natywnie bez zmian.
 
-Uwaga do dalszych testów: po rozłączeniu klienta lista sinków
-zwróciła chwilowo pusty wynik (`pactl list short sinks` = []) —
-helper `streamhost-audio.sh` powinien je odtworzyć przy następnym
-starcie sesji; wymaga ponownej obserwacji, czy sinki są trwałe
-między sesjami Moonlight (jeśli znikają przy rozłączeniu, trzeba je
-tworzyć także w prep-cmd / przed każdą sesją).
+Uwaga o trwałości sinków (wyjaśniona): po rozłączeniu klienta lista
+sinków zwracała pusty wynik — sinki znikają przy cleanupie sesji,
+ale w bezczynności trzymają się godzinami. Rozwiązanie: prep-cmd
+(`scripts/stream-mode.sh`, wykonywany przez Sunshine przed każdą
+sesją aplikacji Desktop/Terminal/Xonotic) woła teraz
+`streamhost-audio.sh --sinks-only`, który odtwarza brakujące sinki.
+Udowodnione symulacją: ręczne `pactl unload-module` sinka 7.1,
+potem jeden przebieg prep-cmd → sink odtworzony (nowy id), exit 0.
