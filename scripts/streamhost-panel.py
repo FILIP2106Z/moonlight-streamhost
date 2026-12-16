@@ -68,9 +68,9 @@ TUNNEL_TOKEN_FILE = Path(
 )
 TUNNEL_URL_RE = re.compile(r"https://[A-Za-z0-9-]+\.trycloudflare\.com")
 try:
-    PAIR_TIMEOUT = max(5.0, float(os.environ.get("STREAMHOST_PAIR_TIMEOUT", "20")))
+    PAIR_TIMEOUT = max(10.0, float(os.environ.get("STREAMHOST_PAIR_TIMEOUT", "60")))
 except ValueError:
-    PAIR_TIMEOUT = 20.0
+    PAIR_TIMEOUT = 60.0
 PAIRING_ID_RE = re.compile(r"^[0-9a-fA-F]{32}$")
 TOKEN_COOKIE = "streamhost_token"
 

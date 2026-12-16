@@ -50,7 +50,7 @@ opener = urllib.request.build_opener(
 )
 
 
-def call(method, payload=None, timeout=10):
+def call(method, payload=None, timeout=60):
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     headers = {"Accept": "application/json", "Authorization": f"Basic {token}"}
     if data is not None:
@@ -79,7 +79,7 @@ try:
             status, body = call(
                 "POST",
                 {"pairing_id": pairing.get("id", ""), "pin": pin, "name": chosen_name},
-                timeout=20,
+                timeout=60,
             )
         else:
             chosen_name = name
