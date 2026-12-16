@@ -109,7 +109,7 @@ if have pactl; then
     PULSE_SERVER="$PSRV" pactl info 2>&1 | grep -E 'Default Sink|Default Source' || true
     printf 'sinki Sunshine: '
     for s in sink-sunshine-stereo sink-sunshine-surround51 sink-sunshine-surround71; do
-      if PULSE_SERVER="$PSRV" pactl list short sinks 2>/dev/null | awk '{print $2}' | grep -qx "$s"; then
+      if [ "$(PULSE_SERVER="$PSRV" pactl list short sinks 2>/dev/null | awk -v s="$s" '$2 == s {print $2; exit}')" = "$s" ]; then
         printf '%s OK  ' "$s"
       else
         printf '%s BRAK  ' "$s"

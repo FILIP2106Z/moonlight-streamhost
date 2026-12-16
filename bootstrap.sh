@@ -1092,6 +1092,23 @@ if [ "$DISPLAY_MODE" = wayland ]; then
   setup_wayland_desktop
 else
 
+# Kontener bez systemd uruchamia Xvfb i Sunshine jako użytkownik streamhost
+# (XTest + sesyjny PipeWire w /run/streamhost), więc użytkownik musi istnieć
+# również na ścieżce X11. Wcześniej tworzyła go tylko gałąź Wayland.
+if [ "$PROFILE" = container ] && [ "$HAS_SYSTEMD" -eq 0 ]; then
+  if ! id "$SH_USER" >/dev/null 2>&1; then
+    useradd -r -m -d "$SH_HOME" -s /bin/bash "$SH_USER" \
+      || die "nie udało się utworzyć użytkownika $SH_USER"
+    info "utworzono użytkownika $SH_USER ($SH_HOME)"
+  fi
+  install -d -o "$SH_USER" -g "$SH_USER" -m 0750 "$SH_HOME"
+  for grp in video render input audio; do
+    getent group "$grp" >/dev/null 2>&1 || groupadd -f "$grp" 2>/dev/null || true
+    usermod -aG "$grp" "$SH_USER" 2>/dev/null || true
+  done
+  install -d -o "$SH_USER" -g "$SH_USER" -m 0700 "$SH_RUN"
+fi
+
 XORG_CONF=/etc/X11/xorg.conf
 mkdir -p /etc/X11
 if [ "$GPU_VENDOR" = nvidia ]; then
@@ -1353,7 +1370,9 @@ fi
 # --- konfiguracja Sunshine (klucze zgodne z 2026.x: bez 'fps'/'min_fps_factor') ---
 SUNSHINE_USER=root
 SUNSHINE_HOME=/root
-if [ "$DISPLAY_MODE" = wayland ]; then
+SUNSHINE_AS_SH=0
+if [ "$DISPLAY_MODE" = wayland ] || { [ "$PROFILE" = container ] && [ "$HAS_SYSTEMD" -eq 0 ]; }; then
+  SUNSHINE_AS_SH=1
   SUNSHINE_USER="$SH_USER"
   SUNSHINE_HOME="$SH_HOME"
 fi
@@ -1464,7 +1483,7 @@ PYJSON
   then
     warn "nie udało się zmigrować wpisu Xonotic w $SUNSHINE_CFG/apps.json — popraw go ręcznie"
   fi
-  if [ "$DISPLAY_MODE" = wayland ]; then
+  if [ "$SUNSHINE_AS_SH" -eq 1 ]; then
     chown "$SUNSHINE_USER:$SUNSHINE_USER" "$SUNSHINE_CFG/apps.json" 2>/dev/null || true
   fi
 fi
@@ -1549,6 +1568,9 @@ RestartSec=3
 WantedBy=multi-user.target
 EOF
   chown -R "$SH_USER:$SH_USER" "$SUNSHINE_CFG"
+elif [ "$SUNSHINE_AS_SH" -eq 1 ]; then
+  # Kontener X11 bez systemd (Xvfb :99) — Sunshine działa jako streamhost.
+  chown -R "$SH_USER:$SH_USER" "$SUNSHINE_CFG" 2>/dev/null || true
 else
 cat > /etc/systemd/system/sunshine.service <<EOF
 [Unit]
@@ -1704,13 +1726,13 @@ if [ "$HAS_SYSTEMD" -eq 1 ]; then
     # kompozytor pisze session.env dopiero po utworzeniu wyjścia
     for _ in $(seq 1 60); do [ -s "$SH_RUN/session.env" ] && break; sleep 0.5; done
     systemctl enable --now sunshine.service
-    for _ in $(seq 1 40); do ss -tln 2>/dev/null | grep -q ':47989' && break; sleep 0.5; done
+    for _ in $(seq 1 40); do [[ "$(ss -tln 2>/dev/null)" == *:47989* ]] && break; sleep 0.5; done
     systemctl is-active streamhost-compositor sunshine 2>/dev/null || true
   else
     systemctl enable --now xorg-headless.service openbox.service
     [ -n "$AUDIO_SERVICE" ] && systemctl enable --now "$AUDIO_SERVICE"
     systemctl enable --now sunshine.service
-    for _ in $(seq 1 30); do ss -tln 2>/dev/null | grep -q ':47989' && break; sleep 0.5; done
+    for _ in $(seq 1 30); do [[ "$(ss -tln 2>/dev/null)" == *:47989* ]] && break; sleep 0.5; done
     [ "$WANT_HDR" -eq 1 ] && warn "HDR żądany, ale X11 headless go nie obsługuje — strumień będzie SDR (szczegóły: docs/ROADMAP-NONVM.md)"
     systemctl is-active xorg-headless openbox sunshine 2>/dev/null || true
     [ -n "$AUDIO_SERVICE" ] && systemctl is-active "$AUDIO_SERVICE" 2>/dev/null || true
@@ -1741,7 +1763,7 @@ if ! pgrep -u __SH_USER__ -x sunshine >/dev/null; then
   runuser -u __SH_USER__ -- env HOME=__SH_HOME__ XDG_RUNTIME_DIR="$RUNDIR" \
     setsid /usr/local/bin/streamhost-sunshine >>/var/log/sunshine.log 2>&1 &
 fi
-for _ in $(seq 1 40); do ss -tln 2>/dev/null | grep -q ':47989' && break; sleep 0.5; done
+for _ in $(seq 1 40); do [[ "$(ss -tln 2>/dev/null)" == *:47989* ]] && break; sleep 0.5; done
 echo "streamhost: wayland=$([ -S "$RUNDIR/wayland-1" ] && echo ok || echo fail) sunshine=$(pgrep -u __SH_USER__ -x sunshine >/dev/null && echo ok || echo fail)"
 EOS
     cat > /usr/local/bin/streamhost-stop.sh <<'EOS'
@@ -1814,7 +1836,7 @@ if ! pgrep -u __SH_USER__ -x sunshine >/dev/null; then
     PULSE_SERVER="unix:$RUNDIR/pulse/native" PULSE_COOKIE=/dev/null \
     setsid sunshine >>/var/log/sunshine.log 2>&1 &
 fi
-for _ in $(seq 1 40); do ss -tln 2>/dev/null | grep -q ':47989' && break; sleep 0.5; done
+for _ in $(seq 1 40); do [[ "$(ss -tln 2>/dev/null)" == *:47989* ]] && break; sleep 0.5; done
 echo "streamhost: X=$DISPLAYNUM($([ -e "/tmp/.X11-unix/X$DISPLAYNUM" ] && echo ok || echo fail)) sunshine=$(pgrep -u __SH_USER__ -x sunshine >/dev/null && echo ok || echo fail)"
 EOS
     cat > /usr/local/bin/streamhost-stop.sh <<'EOS'
@@ -1838,6 +1860,7 @@ fi
 #  11/11 Weryfikacja + kredencjały
 # =============================================================================
 log "11/11 Weryfikacja"
+VERIFY_DISPLAY=:0
 if [ "$DISPLAY_MODE" = wayland ]; then
   if [ -s "$SH_RUN/session.env" ]; then
     # shellcheck disable=SC1090
@@ -1854,8 +1877,11 @@ if [ "$DISPLAY_MODE" = wayland ]; then
     warn "sesja Wayland nie zapisała $SH_RUN/session.env — sprawdź /run/streamhost/session.log"
   fi
 else
-  DISPLAY=:0 xdpyinfo 2>/dev/null | grep -E 'dimensions|depth of root' || warn "X nie odpowiada — sprawdź /var/log/Xorg.0.log"
-  DISPLAY=:0 glxinfo -B 2>/dev/null | grep -E 'OpenGL renderer|OpenGL version' || warn "brak akceleracji GL"
+  if [ "$PROFILE" = container ] && [ "$HAS_SYSTEMD" -eq 0 ] && have Xvfb; then
+    VERIFY_DISPLAY=:99
+  fi
+  DISPLAY="$VERIFY_DISPLAY" xdpyinfo 2>/dev/null | grep -E 'dimensions|depth of root' || warn "X nie odpowiada ($VERIFY_DISPLAY) — sprawdź /var/log/xvfb.log / Xorg.0.log"
+  DISPLAY="$VERIFY_DISPLAY" glxinfo -B 2>/dev/null | grep -E 'OpenGL renderer|OpenGL version' || warn "brak akceleracji GL"
 fi
 ss -tlnp 2>/dev/null | grep -E '4798|4799' | awk '{print "listen:", $4}' || true
 have tailscale && { tailscale ip -4 2>/dev/null || true; }
@@ -1880,6 +1906,9 @@ if [ ! -f "$SUNSHINE_CFG/sunshine_state.json" ]; then
   WEBUI_PASS="${WEBUI_PASS:-$(head -c9 /dev/urandom | base64 | tr -d '/+=')}"
   if [ "$DISPLAY_MODE" = wayland ]; then
     run_as_sh /usr/local/bin/streamhost-sunshine --creds "$WEBUI_USER" "$WEBUI_PASS" 2>/dev/null || true
+  elif [ "$SUNSHINE_AS_SH" -eq 1 ]; then
+    runuser -u "$SH_USER" -- env HOME="$SH_HOME" XDG_RUNTIME_DIR="$SH_RUN" \
+      DISPLAY="$VERIFY_DISPLAY" sunshine --creds "$WEBUI_USER" "$WEBUI_PASS" 2>/dev/null || true
   else
     DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/0 sunshine --creds "$WEBUI_USER" "$WEBUI_PASS" 2>/dev/null || true
   fi

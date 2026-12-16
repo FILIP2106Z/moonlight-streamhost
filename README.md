@@ -51,6 +51,20 @@ curl -fsSL https://raw.githubusercontent.com/FILIP2106Z/moonlight-streamhost/mai
 sudo bash /tmp/bootstrap.sh --check
 ```
 
+## Tryb Docker — gotowy obraz z panelem (bez konfiguracji)
+
+Cały host w jednym kontenerze: **Sunshine + Tailscale + Xvfb + audio PipeWire**
+plus ładny panel WWW (styl OpenCode, port `8080`) do logowania Tailscale
+(z wyświetlonym IP dla Moonlighta), wpisania PIN-u Moonlighta i instalacji
+**Steam** oraz **Prism Launcher** jednym kliknięciem.
+
+```bash
+docker compose up -d --build     # panel: http://localhost:8080
+```
+
+Szczegóły (docker run, wolumeny, zmienne `TS_AUTHKEY`/`PANEL_PASSWORD`,
+NVIDIA Container Toolkit, WSL2): **[docs/DOCKER.md](docs/DOCKER.md)**.
+
 ## Co robi skrypt
 
 | Etap | Działanie | Dlaczego tak |
@@ -130,10 +144,12 @@ Szczegóły: [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md).
 - **Ubuntu, Debian, Fedora, Arch, openSUSE** (apt / dnf / pacman / zypper).
   Testowane end-to-end: Ubuntu 24.04 + RTX A4000; pozostałe: dobór pakietów i assetu
   Sunshine zweryfikowany na żywo, instalacja nieprzetestowana na sprzęcie.
-- Kontenery (Docker/LXC): działa best-effort — pełny streaming wymaga
-  `--device /dev/dri --device /dev/uinput --device /dev/input --device /dev/net/tun --cap-add NET_ADMIN`
-  (bez `/dev/input` kompozytor Wayland nie czyta inputu z Moonlighta).
-  Wariant Wayland w kontenerze: `--desktop auto` (zob. [docs/CONTAINER.md](docs/CONTAINER.md)).
+- Kontenery (Docker/LXC): najprościej **tryb Docker** — gotowy obraz
+  `moonlight-streamhost` z panelem WWW ([docs/DOCKER.md](docs/DOCKER.md)).
+  Ręczny bootstrap w kontenerze działa best-effort i wymaga
+  `--device /dev/dri --device /dev/net/tun --cap-add NET_ADMIN` (ścieżka
+  Xvfb/XTest nie potrzebuje `/dev/uinput` ani `/dev/input`; wariant Wayland
+  wymaga obu — zob. [docs/CONTAINER.md](docs/CONTAINER.md)).
 - **Publiczne UDP nie jest potrzebne** — cały ruch idzie przez Tailscale (hole punching albo DERP).
 - Dla Moonlighta poza LAN: Tailscale na kliencie (PC/Android/iOS).
 
@@ -197,6 +213,7 @@ docs/MEASUREMENTS.md      # pomiary RTX A4000 / Oslo — RTT, NVENC, VRAM, E2E
 docs/GPU-UPGRADE.md       # 4090 / 5090 / L40S pod 4K RT/PT + ceny gpu.ai
 docs/TROUBLESHOOTING.md   # typowe awarie i fixy
 docs/DESKTOP.md           # pulpit Wayland: Hyprland/sway, Material You, HDR, start/stop
+docs/DOCKER.md            # tryb Docker: gotowy obraz, panel WWW (Tailscale/PIN/Steam/Prism)
 docs/CONTAINER.md         # Docker/LXC: urządzenia, LXC cgroups, wariant Wayland
 docs/ROADMAP-NONVM.md     # plan: 5 dystrybucji, GUI, 120 fps, HDR (z weryfikacją źródeł)
 scripts/verify.sh         # diagnostyka hosta (Xorg albo Wayland)
@@ -205,12 +222,16 @@ scripts/measure-rtt.py    # RTT/jitter UDP-NTP
 scripts/vram-fill.py      # test VRAM do maksimum
 scripts/stream-mode.sh    # rozdzielczość/FPS dopasowana do klienta (xrandr/Hyprland/sway)
 scripts/streamhost-session # sesja Wayland: kompozytor headless, D-Bus, audio, pasek
+scripts/streamhost-panel.py # panel WWW trybu Docker (stdlib HTTP, Tailscale/PIN/Steam/Prism)
+scripts/streamhost-panel.html # UI panelu w stylu OpenCode (ciemny motyw, akcent #fab283)
+scripts/streamhost-apps.sh # instalator Steam/Prism + wpisy Sunshine dla trybu Docker
 scripts/theme-material.py # paleta Material You (OKLCH), tapeta PNG, configi
 scripts/ai-commit.sh      # commit z tożsamością modelu AI + współautorami
 scripts/ai-identity.sh    # detekcja modelu, trailerery, lista .ai-agents
 scripts/ai-issue.sh       # automatyczne tworzenie issue na GitHub z logów błędów
 scripts/lint.sh           # lokalny lint
-Dockerfile                # obraz kontenera (Xorg albo --desktop auto)
+Dockerfile                # obraz trybu Docker (Sunshine, Tailscale, panel) albo bootstrap w kontenerze
+docker-compose.yml        # gotowe uruchomienie trybu Docker (GPU, TUN, wolumeny, porty)
 ```
 
 ## Rozwiązywanie problemów

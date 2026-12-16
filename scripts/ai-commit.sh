@@ -26,7 +26,7 @@ TRAILER="$(scripts/ai-identity.sh --trailer)"
 
 # --- bezpieczeństwo: nie wpuszczaj sekretów do historii ----------------------
 staged="$(git diff --cached --name-only)"
-if [ -n "$staged" ] && printf '%s\n' "$staged" | grep -Eq '(^|/)(github_token|\.env(\..*)?|id_[a-z]+|[^/]*\.(pem|key|p12))$'; then
+if [ -n "$staged" ] && grep -Eq '(^|/)(github_token|\.env(\..*)?|id_[a-z]+|[^/]*\.(pem|key|p12))$' <<< "$staged"; then
   echo "ODMOWA: w indeksie są pliki, które mogą zawierać sekrety:" >&2
   printf '%s\n' "$staged" | grep -E '(^|/)(github_token|\.env(\..*)?|id_[a-z]+|[^/]*\.(pem|key|p12))$' | sed 's/^/  /' >&2
   echo "Usuń je z indeksu: git restore --staged <plik>" >&2

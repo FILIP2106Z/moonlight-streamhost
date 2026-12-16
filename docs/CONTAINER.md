@@ -19,6 +19,10 @@ zamiast unitów generuje `streamhost-start.sh` / `streamhost-stop.sh`.
 
 ## Uruchomienie
 
+Najprościej użyć gotowego obrazu z panelem WWW — patrz
+[docs/DOCKER.md](DOCKER.md) (`docker compose up -d --build`, panel na `:8080`).
+Poniżej ręczna ścieżka bootstrapu w kontenerze (do debugowania / własnych obrazów):
+
 ```bash
 docker build -t moonlight-streamhost .
 

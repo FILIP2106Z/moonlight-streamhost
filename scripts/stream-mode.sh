@@ -92,8 +92,9 @@ apply_x11() {
   [ -n "$out" ] || { msg "brak podłączonego wyjścia X"; return 1; }
 
   # 1) czy tryb z żądanym odświeżaniem już istnieje?
-  if xrandr 2>/dev/null | awk -v o="$out" '$0 ~ o {f=1} f&&/^[^ ]/&&$0!~o{f=0} f' \
-       | grep -qE "^[[:space:]]+${w}x${h}.*${fps}\.[0-9]+\*?"; then
+  local modes
+  modes="$(xrandr 2>/dev/null | awk -v o="$out" '$0 ~ o {f=1} f&&/^[^ ]/&&$0!~o{f=0} f')"
+  if grep -qE "^[[:space:]]+${w}x${h}.*${fps}\.[0-9]+\*?" <<< "$modes"; then
     xrandr --output "$out" --mode "${w}x${h}" --rate "$fps" 2>/dev/null \
       && { msg "X11: $out -> ${w}x${h}@${fps} (tryb istniał)"; save_state "$out|${w}x${h}|$fps"; return 0; }
   fi
@@ -102,7 +103,7 @@ apply_x11() {
   local ml name
   ml="$(gen_modeline "$w" "$h" "$fps")" || { msg "nie umiem wyliczyć modeline dla ${w}x${h}@${fps}"; return 1; }
   name="$(printf '%s' "$ml" | sed -E 's/^"([^"]+)".*/\1/')"
-  if ! xrandr 2>/dev/null | grep -q "^[[:space:]]*${name} "; then
+  if ! grep -q "^[[:space:]]*${name} " <<< "$(xrandr 2>/dev/null)"; then
     # shellcheck disable=SC2086  # modeline musi rozpaść się na argumenty
     xrandr --newmode $ml 2>/dev/null || msg "newmode ${name}: już istnieje lub odrzucony"
     xrandr --addmode "$out" "$name" 2>/dev/null || true

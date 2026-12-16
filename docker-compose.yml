@@ -1,0 +1,61 @@
+# =============================================================================
+#  docker-compose.yml — moonlight-streamhost w trybie "wszystko w środku"
+# =============================================================================
+#  Uruchomienie:
+#    docker compose up -d --build
+#  Panel: http://localhost:8080
+#
+#  Pamięć trwała:
+#    streamhost-home     /home/streamhost  (konfiguracja Sunshine, gracze Steam/Prism)
+#    streamhost-ts       /var/lib/tailscale (tożsamość maszyny w tailnecie)
+#    streamhost-state    /var/lib/streamhost (logi instalatorów/stan)
+#
+#  Wymagane na hoście:
+#    - NVIDIA: NVIDIA Container Toolkit + poniższy blok deploy.resources
+#    - AMD/Intel: usuń blok deploy (wystarczy --device /dev/dri)
+#    - Tailscale: /dev/net/tun + NET_ADMIN (wymagane dla ruchu UDP Moonlight)
+# =============================================================================
+services:
+  streamhost:
+    build:
+      context: .
+      args:
+        SUNSHINE_TAG: ${SUNSHINE_TAG:-}
+    image: moonlight-streamhost:latest
+    container_name: streamhost
+    restart: unless-stopped
+    shm_size: 1gb
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      TS_HOSTNAME: ${TS_HOSTNAME:-gpu-stream}
+      PANEL_PASSWORD: ${PANEL_PASSWORD:-}
+      STREAMHOST_RESOLUTION: ${STREAMHOST_RESOLUTION:-1920x1080}
+    ports:
+      - "8080:8080"
+      - "47984-47990:47984-47990/tcp"
+      - "47984-47990:47984-47990/udp"
+      - "48010:48010/tcp"
+      - "48010:48010/udp"
+    devices:
+      - /dev/dri:/dev/dri
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - NET_ADMIN
+    # --- NVIDIA (NVIDIA Container Toolkit); usuń dla AMD/Intel ---------------
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, video, utility]
+    volumes:
+      - streamhost-home:/home/streamhost
+      - streamhost-ts:/var/lib/tailscale
+      - streamhost-state:/var/lib/streamhost
+    stop_grace_period: 15s
+
+volumes:
+  streamhost-home:
+  streamhost-ts:
+  streamhost-state:
