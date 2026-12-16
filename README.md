@@ -59,8 +59,13 @@ plus ładny panel WWW (styl OpenCode, port `8080`) do logowania Tailscale
 **Steam** oraz **Prism Launcher** jednym kliknięciem.
 
 ```bash
-docker compose up -d --build     # panel: http://localhost:8080
+# WSL2 (Windows, GPU NVIDIA) — bez NVIDIA Container Toolkit:
+docker compose -f docker-compose.yml -f docker-compose.wsl.yml up -d --build
+# Linux z NVIDIA Container Toolkit:
+docker compose up -d --build
 ```
+
+Panel: <http://localhost:8080>
 
 Szczegóły (docker run, wolumeny, zmienne `TS_AUTHKEY`/`PANEL_PASSWORD`,
 NVIDIA Container Toolkit, WSL2): **[docs/DOCKER.md](docs/DOCKER.md)**.

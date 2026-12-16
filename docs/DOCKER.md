@@ -24,14 +24,19 @@ Panel w przeglądarce (styl OpenCode: ciemny motyw, monospace, akcent
 ```bash
 git clone https://github.com/FILIP2106Z/moonlight-streamhost.git
 cd moonlight-streamhost
+
+# WSL2 (Windows, GPU NVIDIA) — bez NVIDIA Container Toolkit:
+docker compose -f docker-compose.yml -f docker-compose.wsl.yml up -d --build
+
+# Linux z NVIDIA Container Toolkit:
 docker compose up -d --build
 ```
 
 Panel: <http://localhost:8080>
 
-Na hoście z NVIDIA potrzebny jest **NVIDIA Container Toolkit** (blok
-`deploy.resources` jest już w `docker-compose.yml`). Dla AMD/Intel usuń blok
-`deploy` — wystarczy `--device /dev/dri`.
+Na hoście z NVIDIA na zwykłym Linuxie potrzebny jest **NVIDIA Container
+Toolkit** (blok `deploy.resources` jest już w `docker-compose.yml`). Dla
+AMD/Intel usuń blok `deploy` — wystarczy `--device /dev/dri`.
 
 **WSL2 z GPU NVIDIA**: użyj nakładki `docker-compose.wsl.yml` (przekazuje
 `/dev/dxg`, `/usr/lib/wsl/lib` i `/usr/lib/wsl/drivers`, resetuje
@@ -209,6 +214,11 @@ docker exec streamhost /usr/local/bin/streamhost-apps.sh status prism
 docker exec streamhost /usr/local/bin/streamhost-apps.sh register
 ```
 
+- **`could not select device driver "nvidia"`** — na WSL2 to brak NVIDIA
+  Container Toolkit (nie jest potrzebny): uruchom
+  `docker compose -f docker-compose.yml -f docker-compose.wsl.yml up -d --build`.
+  Na zwykłym Linuxie doinstaluj NVIDIA Container Toolkit albo usuń blok
+  `deploy.resources` z `docker-compose.yml` (AMD/Intel).
 - **Panel: „brak /dev/net/tun"** — uruchom kontener z
   `--device /dev/net/tun --cap-add NET_ADMIN`.
 - **Sunshine offline** — sprawdź `/var/log/sunshine.log`; najczęściej brak
