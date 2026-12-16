@@ -1399,7 +1399,6 @@ cat > "$SUNSHINE_CFG/sunshine.conf" <<EOF
 address_family = ipv4
 port = 47989
 origin_web_ui_allowed = wan
-channels = 1
 ${ENCODER:+encoder = $ENCODER}
 ${CAPTURE_CFG:+capture = $CAPTURE_CFG}
 ${OUTPUT_CFG}

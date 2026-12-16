@@ -1,0 +1,26 @@
+# =============================================================================
+#  docker-compose.wsl.yml — nakładka WSL2 dla obrazu moonlight-streamhost
+# =============================================================================
+#  Uruchomienie (w dystrybucji WSL2 z natywnym Dockerem i GPU NVIDIA):
+#    docker compose -f docker-compose.yml -f docker-compose.wsl.yml up -d --build
+#
+#  WSL2 udostępnia GPU NVIDIA przez /dev/dxg + biblioteki /usr/lib/wsl/lib
+#  i sterowniki w /usr/lib/wsl/drivers (NVLT). Nie używamy wtedy NVIDIA
+#  Container Toolkit — blok deploy.resources.devices jest resetowany.
+#  Wymaga Docker Compose >= 2.24 (składnia !reset).
+# =============================================================================
+services:
+  streamhost:
+    devices:
+      - /dev/dri:/dev/dri
+      - /dev/dxg:/dev/dxg
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      LD_LIBRARY_PATH: /usr/lib/wsl/lib
+    volumes:
+      - /usr/lib/wsl/lib:/usr/lib/wsl/lib:ro
+      - /usr/lib/wsl/drivers:/usr/lib/wsl/drivers:ro
+    deploy:
+      resources:
+        reservations:
+          devices: !reset []

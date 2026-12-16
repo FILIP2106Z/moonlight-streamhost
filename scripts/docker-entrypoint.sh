@@ -5,8 +5,8 @@
 #  Domyślnie (`serve`):
 #    1. przygotowuje katalogi i konfigurację Sunshine (capture=x11),
 #    2. startuje Xvfb :99 + audio PipeWire + openbox + Sunshine,
-#    3. uruchamia tailscaled (jeśli jest /dev/net/tun),
-#    4. tworzy konto Web UI Sunshine (jeśli brak),
+#    3. tworzy konto Web UI Sunshine (jeśli brak),
+#    4. uruchamia tailscaled (jeśli jest /dev/net/tun),
 #    5. odtwarza launchery zainstalowanych aplikacji (wolumen /home/streamhost),
 #    6. opcjonalnie łączy Tailscale, gdy ustawiono TS_AUTHKEY,
 #    7. oddaje główny proces panelowi WWW na porcie 8080.
@@ -46,16 +46,16 @@ if [ -x /usr/local/bin/streamhost-setup.sh ]; then
   /usr/local/bin/streamhost-setup.sh config || log "uwaga: konfiguracja Sunshine zgłosiła problem"
 fi
 
+# --- konto Web UI Sunshine PRZED startem (Sunshine czyta stan tylko raz) -----
+if [ -x /usr/local/bin/streamhost-setup.sh ]; then
+  /usr/local/bin/streamhost-setup.sh creds || log "uwaga: nie udało się utworzyć konta Web UI Sunshine"
+fi
+
 # --- stos graficzny i Sunshine ----------------------------------------------
 if [ -x /usr/local/bin/streamhost-start.sh ]; then
   /usr/local/bin/streamhost-start.sh || log "uwaga: start stosu streamingu zgłosił problem"
 else
   log "BŁĄD: brak /usr/local/bin/streamhost-start.sh"
-fi
-
-# --- konto Web UI Sunshine (potrzebne panelowi do parowania PIN-em) ---------
-if [ -x /usr/local/bin/streamhost-setup.sh ]; then
-  /usr/local/bin/streamhost-setup.sh creds || log "uwaga: nie udało się utworzyć konta Web UI Sunshine"
 fi
 
 # --- launchery aplikacji z wolumenu (np. Prism w /home/streamhost/apps) ------

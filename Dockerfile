@@ -116,7 +116,7 @@ RUN set -eux; \
 EXPOSE 8080/tcp 47984-47990/tcp 47984-47990/udp 48010/tcp 48010/udp
 
 HEALTHCHECK --interval=10s --timeout=3s --start-period=25s --retries=6 \
-  CMD-SHELL curl -fsS "http://127.0.0.1:${STREAMHOST_PANEL_PORT:-8080}/api/health" >/dev/null || exit 1
+  CMD curl -fsS "http://127.0.0.1:${STREAMHOST_PANEL_PORT:-8080}/api/health" >/dev/null || exit 1
 
 ENTRYPOINT ["/usr/local/bin/streamhost-docker-entrypoint.sh"]
 CMD ["serve"]

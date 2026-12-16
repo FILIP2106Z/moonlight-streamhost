@@ -22,6 +22,10 @@ DISPLAY_NUM="${STREAMHOST_DISPLAY:-:99}"
 
 log() { printf '[setup] %s\n' "$*"; }
 
+if [ -d /usr/lib/wsl/lib ]; then
+  export LD_LIBRARY_PATH="/usr/lib/wsl/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+
 as_sh() {
   if [ "$(id -u)" -eq 0 ] && id "$SH_USER" >/dev/null 2>&1; then
     runuser -u "$SH_USER" -- env HOME="$SH_HOME" XDG_RUNTIME_DIR="$RUNDIR" "$@"
@@ -37,8 +41,13 @@ fix_owner() {
 }
 
 detect_encoder() {
-  local enc=""
-  if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
+  local enc="" smi=""
+  if command -v nvidia-smi >/dev/null 2>&1; then
+    smi="$(command -v nvidia-smi)"
+  elif [ -x /usr/lib/wsl/lib/nvidia-smi ]; then
+    smi=/usr/lib/wsl/lib/nvidia-smi
+  fi
+  if [ -n "$smi" ] && "$smi" -L >/dev/null 2>&1; then
     enc=nvenc
   else
     local pci=""
@@ -78,7 +87,6 @@ setup_config() {
 address_family = ipv4
 port = 47989
 origin_web_ui_allowed = wan
-channels = 1
 capture = x11
 ${encoder:+encoder = $encoder}
 minimum_fps_target = 0

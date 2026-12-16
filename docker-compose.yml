@@ -12,6 +12,7 @@
 #
 #  Wymagane na hoście:
 #    - NVIDIA: NVIDIA Container Toolkit + poniższy blok deploy.resources
+#      (w WSL2: docker compose -f docker-compose.yml -f docker-compose.wsl.yml up -d --build)
 #    - AMD/Intel: usuń blok deploy (wystarczy --device /dev/dri)
 #    - Tailscale: /dev/net/tun + NET_ADMIN (wymagane dla ruchu UDP Moonlight)
 # =============================================================================

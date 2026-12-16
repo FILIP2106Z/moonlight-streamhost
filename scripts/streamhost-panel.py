@@ -526,33 +526,95 @@ def pair_client(pin: str, name: str) -> dict:
             "message": "Sunshine nie ma jeszcze wygenerowanego hasła Web UI — poczekaj chwilę po starcie kontenera.",
         }
     token = base64.b64encode(f"{SUNSHINE_USER}:{password}".encode("utf-8")).decode("ascii")
-    payload = json.dumps({"pin": pin, "name": name}).encode("utf-8")
-    request = urllib.request.Request(
-        f"{SUNSHINE_API}/api/pin",
-        data=payload,
-        method="POST",
-        headers={
-            "Content-Type": "application/json",
+    context = ssl._create_unverified_context()
+
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+            return None
+
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=context), _NoRedirect()
+    )
+
+    def api_call(method: str, payload: dict | None = None) -> tuple[int, str]:
+        data = json.dumps(payload).encode("utf-8") if payload is not None else None
+        headers = {
             "Accept": "application/json",
             "Authorization": f"Basic {token}",
-        },
-    )
-    context = ssl._create_unverified_context()
-    try:
-        with urllib.request.urlopen(request, timeout=10, context=context) as response:
-            body = response.read().decode("utf-8", errors="replace")
-            status_code = response.status
-    except urllib.error.HTTPError as exc:
-        body = exc.read().decode("utf-8", errors="replace").strip()
-        if exc.code == 401:
+        }
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(
+            f"{SUNSHINE_API}/api/pin", data=data, method=method, headers=headers
+        )
+        try:
+            with opener.open(request, timeout=10) as response:
+                return response.status, response.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            return exc.code, exc.read().decode("utf-8", errors="replace").strip()
+
+    def http_error(code: int, body: str) -> dict:
+        if code == 401:
             message = "Sunshine odrzucił hasło Web UI (401) — sprawdź plik .sunshine_webui_pass."
-        elif exc.code == 400:
+        elif code == 307:
+            message = (
+                "Sunshine nie ma załadowanego konta Web UI (przekierowanie na /welcome) — "
+                "zrestartuj kontener albo odtwórz konto przez streamhost-setup.sh creds."
+            )
+        elif code == 400:
             message = "Sunshine odrzucił żądanie (400) — sprawdź PIN i nazwę klienta."
         else:
-            message = f"Sunshine zwrócił błąd HTTP {exc.code}."
+            message = f"Sunshine zwrócił błąd HTTP {code}."
         if body:
             message += f" {body[:200]}"
         return {"ok": False, "message": message}
+
+    try:
+        # Sunshine >= 2026.9: para się przez pairing_id oczekującego klienta.
+        get_status, get_body = api_call("GET")
+        pairing: dict | None = None
+        legacy_api = False
+        if get_status == 200:
+            try:
+                pending_data = json.loads(get_body) if get_body.strip() else None
+            except json.JSONDecodeError:
+                pending_data = None
+            if isinstance(pending_data, dict) and isinstance(pending_data.get("pairings"), list):
+                pending = [p for p in pending_data["pairings"] if isinstance(p, dict)]
+                if not pending:
+                    return {
+                        "ok": False,
+                        "message": (
+                            "Brak oczekującego klienta Moonlight — najpierw wybierz Add PC "
+                            "w Moonlight, a gdy pokaże PIN, wpisz go tutaj."
+                        ),
+                    }
+                pairing = pending[0]
+                if not pairing.get("id"):
+                    return {
+                        "ok": False,
+                        "message": "Sunshine nie zwrócił pairing_id oczekującego klienta.",
+                    }
+            else:
+                legacy_api = True
+        elif get_status in (404, 405):
+            # Starsze Sunshine nie ma GET /api/pin — stary format POST {pin, name}.
+            legacy_api = True
+        else:
+            return http_error(get_status, get_body)
+
+        if legacy_api:
+            chosen_name = name
+            post_payload = {"pin": pin, "name": chosen_name}
+        else:
+            assert pairing is not None
+            chosen_name = str(pairing.get("name") or name or "klient").strip()[:128] or "klient"
+            post_payload = {
+                "pairing_id": str(pairing["id"]),
+                "pin": pin,
+                "name": chosen_name,
+            }
+        post_status, post_body = api_call("POST", post_payload)
     except urllib.error.URLError as exc:
         return {
             "ok": False,
@@ -561,29 +623,31 @@ def pair_client(pin: str, name: str) -> dict:
     except OSError as exc:
         return {"ok": False, "message": f"Błąd połączenia z Sunshine: {exc}"}
 
+    if post_status != 200:
+        return http_error(post_status, post_body)
+
     ok = True
     detail = ""
     try:
-        parsed = json.loads(body) if body.strip() else None
+        parsed = json.loads(post_body) if post_body.strip() else None
     except json.JSONDecodeError:
         parsed = None
     if isinstance(parsed, dict):
         if "status" in parsed and not parsed.get("status"):
             ok = False
         detail = str(parsed.get("error") or parsed.get("message") or "")
-    elif body.strip():
-        lowered = body.strip().lower()
+    elif post_body.strip():
+        lowered = post_body.strip().lower()
         if lowered in ("false", "error", "invalid pin", "pin failed"):
             ok = False
-            detail = body.strip()
+            detail = post_body.strip()
 
     if not ok:
         message = "Sunshine odrzucił PIN — sprawdź aktualny 4-cyfrowy PIN w Moonlight."
         if detail:
             message += f" ({detail[:160]})"
         return {"ok": False, "message": message}
-    return {"ok": True, "message": f"Sparowano klienta „{name}” z Sunshine."}
-
+    return {"ok": True, "message": f"Sparowano klienta „{chosen_name}” z Sunshine."}
 
 # ---------------------------------------------------------------------------
 # Status

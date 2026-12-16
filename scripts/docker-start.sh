@@ -27,6 +27,10 @@ case "${RES_W}${RES_H}" in
   ''|*[!0-9]*) RESOLUTION=1920x1080 ;;
 esac
 
+if [ -d /usr/lib/wsl/lib ]; then
+  export LD_LIBRARY_PATH="/usr/lib/wsl/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+
 run_as_sh() {
   if [ "$(id -u)" -eq 0 ] && id "$SH_USER" >/dev/null 2>&1; then
     if command -v runuser >/dev/null 2>&1; then

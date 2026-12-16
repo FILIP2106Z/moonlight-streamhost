@@ -175,7 +175,9 @@ reload_sunshine() {
     pkill -x sunshine 2>/dev/null || true
     sleep 1
     if [ -x "$START_SCRIPT" ]; then
-      "$START_SCRIPT" >/dev/null 2>&1 || true
+      # Zamknij deskryptor blokady (fd 9) w procesie potomnym — inaczej
+      # długo żyjące Xvfb/Sunshine dziedziczą flock i kolejna instalacja czeka.
+      "$START_SCRIPT" 9>&- >/dev/null 2>&1 || true
     fi
   fi
 }

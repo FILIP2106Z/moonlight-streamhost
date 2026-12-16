@@ -10,7 +10,10 @@ Panel w przeglądarce (styl OpenCode: ciemny motyw, monospace, akcent
 1. **Tailscale** — dodanie maszyny do tailnetu (link logowania albo auth key)
    i pokazanie adresu IP, który wpisujesz w Moonlight (`Add PC`).
 2. **Moonlight PIN** — sparowanie klienta 4-cyfrowym PIN-em przez lokalne API
-   Sunshine (`POST /api/pin`, konto Web UI tworzone automatycznie).
+   Sunshine: panel pobiera oczekującego klienta (`GET /api/pin`), a następnie
+   wysyła `POST /api/pin` z `pairing_id`, `pin` i `name` (starsze Sunshine
+   bez `GET /api/pin` nadal obsługujemy starym `POST {pin, name}`).
+   Konto Web UI Sunshine jest tworzone automatycznie przed startem Sunshine.
 3. **Aplikacje** — instalacja **Steam** (oficjalny pakiet Valve + biblioteki
    32-bit) i **Prism Launcher** (Qt6 Portable + Java 21) jednym kliknięciem.
    Instalatory dopisują wpisy `Steam Big Picture` i `Prism Launcher` do
@@ -29,6 +32,14 @@ Panel: <http://localhost:8080>
 Na hoście z NVIDIA potrzebny jest **NVIDIA Container Toolkit** (blok
 `deploy.resources` jest już w `docker-compose.yml`). Dla AMD/Intel usuń blok
 `deploy` — wystarczy `--device /dev/dri`.
+
+**WSL2 z GPU NVIDIA**: użyj nakładki `docker-compose.wsl.yml` (przekazuje
+`/dev/dxg`, `/usr/lib/wsl/lib` i `/usr/lib/wsl/drivers`, resetuje
+`deploy.resources` — bez NVIDIA Container Toolkit):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.wsl.yml up -d --build
+```
 
 ## Szybki start — docker run
 
@@ -106,14 +117,86 @@ Wolumeny:
 
 ## WSL2
 
-- Docker Desktop musi mieć włączoną integrację z dystrybucją WSL
-  (**Settings → Resources → WSL Integration**); w przeciwnym razie
-  `docker` w distro zwraca „The command 'docker' could not be found in this
-  WSL 2 distro". Alternatywnie uruchom Dockera natywnie w WSL (systemd).
-- Sterownik NVIDIA z Windows jest widoczny w WSL2 przez `/usr/lib/wsl/lib`;
-  do kontenera GPU trafia przez `--gpus all` (NVIDIA Container Toolkit).
-- Tailscale w kontenerze wymaga `/dev/net/tun` w WSL — sprawdź
+Sterownik GPU z Windows jest widoczny w dystrybucji WSL2 przez `/dev/dxg`,
+`/usr/lib/wsl/lib` (libcuda, libnvidia-encode, `nvidia-smi`) oraz sterowniki
+`/usr/lib/wsl/drivers` (NVLT). Kontener nie potrzebuje wtedy NVIDIA Container
+Toolkit — wystarczy przekazać te urządzenia i katalogi.
+
+Sprawdzone w Arch WSL2 z natywnym Dockerem (systemd):
+
+```bash
+# w dystrybucji WSL2 (przykład dla Arch):
+sudo pacman -S docker docker-buildx docker-compose
+sudo systemctl enable --now docker.service
+
+cd moonlight-streamhost
+docker compose -f docker-compose.yml -f docker-compose.wsl.yml up -d --build
+```
+
+Nakładka `docker-compose.wsl.yml` dodaje `/dev/dxg`, montuje `/usr/lib/wsl/lib`
+i `/usr/lib/wsl/drivers` tylko do czytania, ustawia `LD_LIBRARY_PATH` oraz
+resetuje `deploy.resources.devices` (wymaga Docker Compose >= 2.24).
+Równoważny `docker run` (zweryfikowany):
+
+```bash
+docker build -t moonlight-streamhost .
+docker run -d --name streamhost --restart unless-stopped \
+  --device /dev/dri --device /dev/dxg \
+  --device /dev/net/tun --cap-add NET_ADMIN \
+  -v /usr/lib/wsl/lib:/usr/lib/wsl/lib:ro \
+  -v /usr/lib/wsl/drivers:/usr/lib/wsl/drivers:ro \
+  -p 8080:8080 \
+  -p 47984-47990:47984-47990/tcp -p 47984-47990:47984-47990/udp \
+  -p 48010:48010/tcp -p 48010:48010/udp \
+  --shm-size=1g \
+  -v streamhost-home:/home/streamhost \
+  -v streamhost-ts:/var/lib/tailscale \
+  -v streamhost-state:/var/lib/streamhost \
+  moonlight-streamhost
+```
+
+Po starcie `streamhost-setup.sh` sam wykrywa `/usr/lib/wsl/lib/nvidia-smi`,
+wybiera `encoder = nvenc` i dokłada `/usr/lib/wsl/lib` do `LD_LIBRARY_PATH`
+procesów Sunshine. Sprawdzenie:
+
+```bash
+docker exec streamhost grep -E 'capture|encoder' /home/streamhost/.config/sunshine/sunshine.conf
+# capture = x11
+# encoder = nvenc
+curl -s http://127.0.0.1:8080/api/status | python3 -m json.tool | head -30
+```
+
+- **Docker Desktop**: musi mieć włączoną integrację z dystrybucją WSL
+  (**Settings → Resources → WSL Integration**); bez niej `docker` w distro
+  zwraca „The command 'docker' could not be found in this WSL 2 distro".
+  Zamiast tego można użyć natywnego Dockera w WSL jak wyżej.
+- **Brak GPU / `nvidia-smi` w kontenerze**: upewnij się, że przekazano
+  `/dev/dxg` oraz oba montowania `/usr/lib/wsl/lib` i `/usr/lib/wsl/drivers`
+  (samo `/usr/lib/wsl/lib` nie wystarcza — sterownik NVLT leży w
+  `/usr/lib/wsl/drivers/nvlti.inf_*`).
+- **Tailscale w kontenerze** wymaga `/dev/net/tun` w WSL — sprawdź
   `ls -l /dev/net/tun`; jeśli brak, uruchom `sudo modprobe tun` na hoście WSL.
+
+## Parowanie PIN-em (API Sunshine ≥ 2026.9)
+
+1. W Moonlight wybierz **Add PC**, wpisz adres IP hosta (panel pokazuje IP
+   Tailscale po zalogowaniu) i uruchom parowanie — Moonlight wyświetli
+   4-cyfrowy PIN.
+2. W panelu wpisz PIN i kliknij **Sparuj** (albo CLI:
+   `docker exec streamhost /usr/local/bin/streamhost-pair-client.sh 1234 moj-klient`).
+3. Panel wywołuje `GET /api/pin` (lista `pairings`), bierze `id` oczekującego
+   klienta i wysyła `POST /api/pin` z `{pairing_id, pin, name}`. Sunshine
+   odpowiada `{"status": true}`. Brak oczekującego klienta kończy się czytelnym
+   komunikatem „najpierw uruchom parowanie w Moonlight".
+4. Starsze Sunshine (brak `GET /api/pin`, HTTP 404/405) dostaje stary
+   `POST /api/pin {pin, name}`.
+
+Gdyby Sunshine zwracał `307 /welcome` lub `401`:
+
+```bash
+docker exec streamhost /usr/local/bin/streamhost-setup.sh creds   # odtwórz konto/hasło
+docker restart streamhost                                         # wczytaj stan przed startem Sunshine
+```
 
 ## Rozwiązywanie problemów
 
@@ -146,7 +229,13 @@ docker exec streamhost /usr/local/bin/streamhost-apps.sh register
 
 ## Uwaga o teście obrazu
 
-Obraz jest budowany z Ubuntu 24.04 i oficjalnych pakietów Sunshine/Tailscale,
-ale pełny test end-to-end (GPU + Tailscale + Moonlight) wymaga hosta z
-Dockerem i GPU. Ten sam mechanizm Xvfb + XTest + PipeWire jest zweryfikowany
-w `docs/CONTAINER.md` i `docs/FINDINGS-CONTAINER-2026-12.md`.
+Obraz jest budowany z Ubuntu 24.04 i oficjalnych pakietów Sunshine/Tailscale.
+Zweryfikowano na WSL2 z GPU NVIDIA (RTX 3050): build obrazu, start Xvfb +
+PipeWire + Sunshine z `encoder = nvenc`, panel (także Basic Auth), Tailscale
+(`tailscaled` + generowanie linku logowania), parowanie przez API Sunshine
+(brak oczekującego klienta / walidacja PIN) oraz instalację Steam i Prism
+Launcher 12.0.0 z wpisami w `apps.json` i launcherów w wolumenie. Pełny
+strumień do klienta Moonlight (rzeczywiste parowanie PIN-em i obraz z GPU)
+wymaga klienta Moonlight w sieci i nie był tu wykonany. Wcześniejszy mechanizm
+Xvfb + XTest + PipeWire jest opisany w `docs/CONTAINER.md` i
+`docs/FINDINGS-CONTAINER-2026-12.md`.
