@@ -55,8 +55,12 @@ sudo bash /tmp/bootstrap.sh --check
 
 Cały host w jednym kontenerze: **Sunshine + Tailscale + Xvfb + audio PipeWire**
 plus ładny panel WWW (styl OpenCode, port `8080`) do logowania Tailscale
-(z wyświetlonym IP dla Moonlighta), wpisania PIN-u Moonlighta i instalacji
-**Steam** oraz **Prism Launcher** jednym kliknięciem.
+(z wyświetlonym IP dla Moonlighta), parowania PIN-em (z listą oczekujących
+klientów i anulowaniem), instalacji **Steam** oraz **Prism Launcher** jednym
+kliknięciem, a także podglądu logów (Docker/Sunshine/Tailscale/tunel/Steam/
+Prism) i postępu instalacji. Obraz automatycznie generuje też tymczasowy URL
+panelu przez Cloudflare Quick Tunnel (z tokenem), żeby otworzyć panel na
+komputerze klienta **przed** logowaniem do Tailscale.
 
 ```bash
 # WSL2 (Windows, GPU NVIDIA) — bez NVIDIA Container Toolkit:
@@ -67,8 +71,9 @@ docker compose up -d --build
 
 Panel: <http://localhost:8080>
 
-Szczegóły (docker run, wolumeny, zmienne `TS_AUTHKEY`/`PANEL_PASSWORD`,
-NVIDIA Container Toolkit, WSL2): **[docs/DOCKER.md](docs/DOCKER.md)**.
+Szczegóły (docker run, wolumeny, zmienne `TS_AUTHKEY`/`PANEL_PASSWORD`/
+`STREAMHOST_TUNNEL`, podgląd logów, parowanie i anulowanie, NVIDIA Container
+Toolkit, WSL2): **[docs/DOCKER.md](docs/DOCKER.md)**.
 
 ## Co robi skrypt
 

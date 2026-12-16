@@ -41,6 +41,7 @@ ENV LANG=C.UTF-8 \
     STREAMHOST_DISPLAY=:99 \
     STREAMHOST_PANEL_PORT=8080 \
     STREAMHOST_PANEL_LISTEN=0.0.0.0 \
+    STREAMHOST_TUNNEL=auto \
     TS_HOSTNAME=gpu-stream
 
 # --- 1. Pakiety systemowe: Xvfb, audio, Python panelu, biblioteki gier ------
@@ -74,6 +75,19 @@ RUN set -eux; \
     apt-get update -qq; \
     apt-get install -y -qq --no-install-recommends tailscale; \
     rm -rf /var/lib/apt/lists/*
+
+# --- 3b. cloudflared (automatyczny tymczasowy URL panelu przed Tailscale) ----
+RUN set -eux; \
+    arch="$(dpkg --print-architecture)"; \
+    case "$arch" in \
+      amd64) cf_arch=amd64 ;; \
+      arm64) cf_arch=arm64 ;; \
+      *) echo "nieobsługiwana architektura: $arch" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${cf_arch}" \
+      -o /usr/local/bin/cloudflared; \
+    chmod 0755 /usr/local/bin/cloudflared; \
+    /usr/local/bin/cloudflared --version
 
 # --- 4. Użytkownik sesji (Xvfb/Sunshine/Steam/Prism działają bez roota) ------
 RUN set -eux; \

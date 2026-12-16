@@ -27,6 +27,19 @@ RUNDIR="${STREAMHOST_RUN_DIR:-/run/streamhost}"
 STATE_DIR="${STREAMHOST_STATE_DIR:-/var/lib/streamhost}"
 DISPLAY_NUM="${STREAMHOST_DISPLAY:-:99}"
 
+# --- mirror logów kontenera do wolumenu (podgląd "docker logs" w panelu) -----
+mkdir -p "$STATE_DIR"
+CONTAINER_LOG="${STREAMHOST_CONTAINER_LOG:-$STATE_DIR/container.log}"
+if [ -f "$CONTAINER_LOG" ]; then
+  LOG_SIZE="$(wc -c <"$CONTAINER_LOG" 2>/dev/null || echo 0)"
+  if [ "${LOG_SIZE:-0}" -gt 2097152 ]; then
+    tail -c 262144 "$CONTAINER_LOG" >"$CONTAINER_LOG.tmp" 2>/dev/null \
+      && mv "$CONTAINER_LOG.tmp" "$CONTAINER_LOG" || rm -f "$CONTAINER_LOG.tmp"
+  fi
+fi
+exec > >(tee -a "$CONTAINER_LOG") 2>&1
+log "--- start kontenera $(date -Is 2>/dev/null || date) ---"
+
 # --- użytkownik sesji i katalogi (również na świeżym wolumenie) -------------
 if ! id "$SH_USER" >/dev/null 2>&1; then
   useradd -r -m -d "$SH_HOME" -s /bin/bash "$SH_USER"

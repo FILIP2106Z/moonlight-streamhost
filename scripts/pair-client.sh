@@ -50,14 +50,14 @@ opener = urllib.request.build_opener(
 )
 
 
-def call(method, payload=None):
+def call(method, payload=None, timeout=10):
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     headers = {"Accept": "application/json", "Authorization": f"Basic {token}"}
     if data is not None:
         headers["Content-Type"] = "application/json"
     request = urllib.request.Request(f"{api}/api/pin", data=data, method=method, headers=headers)
     try:
-        with opener.open(request, timeout=10) as response:
+        with opener.open(request, timeout=timeout) as response:
             return response.status, response.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode("utf-8", errors="replace").strip()
@@ -74,11 +74,12 @@ try:
             if not pending:
                 print("brak oczekującego klienta Moonlight — najpierw wybierz Add PC w Moonlight", file=sys.stderr)
                 raise SystemExit(2)
-            pairing = pending[0]
+            pairing = pending[-1]
             chosen_name = (pairing.get("name") or name or "klient")[:128]
             status, body = call(
                 "POST",
                 {"pairing_id": pairing.get("id", ""), "pin": pin, "name": chosen_name},
+                timeout=20,
             )
         else:
             chosen_name = name

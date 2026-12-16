@@ -493,6 +493,134 @@
     background: linear-gradient(90deg, var(--accent), var(--accent-2));
     animation: slide 1.35s ease-in-out infinite;
   }
+  .progress-bar.determinate {
+    width: 0;
+    animation: none;
+    transition: width 0.4s ease;
+  }
+  .progress-row {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 10px;
+    margin-top: -4px;
+    margin-bottom: -6px;
+    color: var(--dim);
+    font-size: 10.5px;
+  }
+  .progress-row strong { color: var(--accent); font-weight: 600; }
+
+  /* ---------- panel przed Tailscale (tunel) ---------- */
+  .tunnel-box {
+    margin-bottom: 16px;
+    padding: 13px;
+    border-radius: 12px;
+    border: 1px solid rgba(140, 200, 255, 0.22);
+    background: rgba(140, 200, 255, 0.04);
+  }
+  .tunnel-head {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+  }
+  .tunnel-desc { color: var(--muted); font-size: 11px; line-height: 1.55; margin-top: 2px; }
+  .url-box {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    margin-top: 10px;
+    padding: 9px 10px;
+    border-radius: 10px;
+    border: 1px solid var(--border-2);
+    background: rgba(8, 8, 10, 0.7);
+  }
+  .url-value {
+    flex: 1 1 220px;
+    min-width: 0;
+    color: #cfe6ff;
+    font-size: 11px;
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .url-list { display: flex; flex-direction: column; gap: 5px; margin-top: 5px; }
+  .url-item {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 8px; padding: 6px 9px; border: 1px solid var(--border);
+    border-radius: 8px; background: rgba(8, 8, 10, 0.45); font-size: 10.5px;
+  }
+  .url-item code { color: #cfe6ff; font-family: var(--mono); overflow-wrap: anywhere; user-select: all; }
+  .url-item span { color: var(--dim); }
+
+  /* ---------- oczekujący klienci / pomoc ---------- */
+  .pending-wrap {
+    margin-bottom: 14px;
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    background: rgba(8, 8, 10, 0.42);
+    overflow: hidden;
+  }
+  .pending-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 8px 11px;
+    border-bottom: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .pending-list { display: flex; flex-direction: column; }
+  .pending-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 9px 11px;
+    border-bottom: 1px solid rgba(37, 37, 43, 0.65);
+    cursor: pointer;
+    transition: background 0.14s ease;
+  }
+  .pending-item:last-child { border-bottom: 0; }
+  .pending-item:hover { background: rgba(255, 255, 255, 0.025); }
+  .pending-item.selected { background: rgba(250, 178, 131, 0.08); box-shadow: inset 2px 0 0 var(--accent); }
+  .pending-main { min-width: 0; }
+  .pending-name { color: var(--text); font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+  .pending-meta { color: var(--dim); font-size: 10.5px; overflow-wrap: anywhere; }
+  .pending-empty { padding: 10px 11px; color: var(--dim); font-size: 11px; line-height: 1.55; }
+  .help-body { padding: 10px 12px; color: var(--muted); font-size: 11px; line-height: 1.65; }
+  .help-body p { margin: 0 0 7px; }
+  .help-body p:last-child { margin-bottom: 0; }
+  .help-body ul { margin: 5px 0 8px; padding-left: 18px; }
+  .help-body code { color: var(--accent-2); font-family: var(--mono); font-size: 10.5px; }
+
+  /* ---------- logi ---------- */
+  .card-logs { grid-column: 1 / -1; }
+  .log-toolbar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .log-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .log-tab {
+    appearance: none;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: rgba(10, 10, 12, 0.55);
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 6px 10px;
+    cursor: pointer;
+  }
+  .log-tab:hover { border-color: var(--border-2); color: var(--text); }
+  .log-tab.active {
+    color: var(--accent);
+    border-color: rgba(250, 178, 131, 0.4);
+    background: rgba(250, 178, 131, 0.08);
+  }
+  .log-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+  .log-auto { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; }
+  .log-meta { color: var(--dim); font-size: 10.5px; margin-bottom: 8px; overflow-wrap: anywhere; }
+  .log.log-full {
+    margin-top: 0;
+    max-height: 380px;
+    min-height: 150px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: rgba(8, 8, 10, 0.75);
+    font-size: 11px;
+  }
 
   /* ---------- footer ---------- */
   .foot {
@@ -586,6 +714,37 @@
 
       <div class="warn hidden" id="ts-hint"></div>
 
+      <div class="tunnel-box" id="tunnel-box">
+        <div class="tunnel-head">
+          <div>
+            <div class="ip-label">Panel na komputerze klienta — jeszcze przed Tailscale</div>
+            <div class="tunnel-desc">Automatycznie generowany tymczasowy adres URL (Cloudflare Quick Tunnel). Otwórz go na kliencie, żeby sparować Moonlight i zainstalować aplikacje bez wcześniejszego logowania do Tailscale.</div>
+          </div>
+          <span class="status-pill" id="tunnel-pill"><span class="dot"></span><span id="tunnel-pill-text">sprawdzam…</span></span>
+        </div>
+        <div id="tunnel-ready" class="hidden">
+          <div class="url-box">
+            <span class="url-value" id="tunnel-url">—</span>
+            <button class="btn btn-ghost btn-sm" id="btn-copy-tunnel" type="button">Kopiuj</button>
+            <a class="btn btn-ghost btn-sm" id="tunnel-open" href="#" target="_blank" rel="noopener">Otwórz ↗</a>
+          </div>
+          <div class="hint-line">Link zawiera wygenerowany token dostępu — nie wysyłaj go obcym osobom. Adres działa tylko, gdy tunel jest aktywny.</div>
+        </div>
+        <div id="tunnel-wait" class="hint-line">Uruchamiam tymczasowy tunel publiczny… (kilka sekund)</div>
+        <div id="tunnel-error" class="error-box hidden" role="alert"></div>
+        <div id="panel-alt-wrap" class="hidden">
+          <div class="ip-label" style="margin-top:10px">Adresy awaryjne (sieć lokalna / ten komputer)</div>
+          <div class="url-list" id="panel-alt-list"></div>
+        </div>
+        <div class="btn-row" id="tunnel-actions">
+          <button class="btn btn-ghost btn-sm" id="btn-tunnel-restart" type="button">Ponów / odśwież tunel</button>
+        </div>
+        <details class="details" id="tunnel-log-wrap">
+          <summary>Log tunelu</summary>
+          <pre id="tunnel-log"></pre>
+        </details>
+      </div>
+
       <div id="ts-connected" class="hidden">
         <div class="ip-label">IP do wpisania w Moonlight → Add PC</div>
         <div class="ip-box">
@@ -653,18 +812,43 @@
             <input id="pin-input" name="pin" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="1234" class="pin-input" spellcheck="false">
           </label>
           <label class="field">
-            <span class="label">Nazwa klienta</span>
-            <input id="name-input" name="name" type="text" value="moj-klient" maxlength="48" spellcheck="false">
+            <span class="label">Nazwa klienta <em>(opcjonalna)</em></span>
+            <input id="name-input" name="name" type="text" value="" maxlength="48" placeholder="np. roth (z Moonlight)" spellcheck="false">
           </label>
         </div>
         <div class="form-foot">
           <button class="btn btn-primary" id="pin-submit" type="submit"><span class="btn-label">Sparuj klienta</span></button>
-          <span class="form-note">PIN jest 4-cyfrowy i wygasa po chwili.</span>
+          <span class="form-note">PIN jest 4-cyfrowy, a parowanie czeka do ~10 s na klienta.</span>
         </div>
       </form>
 
       <div id="pin-result" class="result hidden" role="status" aria-live="polite"></div>
       <div class="hint-line">Nie widzisz PIN-u? W Moonlight wybierz <b>Add PC</b>, wpisz IP z Tailscale i połącz się z komputerem na liście.</div>
+
+      <div class="pending-wrap" id="pending-wrap">
+        <div class="pending-head">
+          <span>Oczekujący klient w Sunshine</span>
+          <button class="btn btn-ghost btn-sm" id="btn-pending-refresh" type="button">Odśwież</button>
+        </div>
+        <div class="pending-list" id="pending-list">
+          <div class="pending-empty">Sprawdzam listę oczekujących…</div>
+        </div>
+      </div>
+      <div id="sun-api-error" class="error-box hidden" role="alert"></div>
+
+      <details class="details" id="pin-help">
+        <summary>Jak sprawdzić nazwę klienta i dlaczego PIN bywa odrzucany?</summary>
+        <div class="help-body">
+          <p><b>Nazwa klienta</b> jest wysyłana automatycznie przez Moonlight i pojawia się na liście powyżej — panel używa jej zamiast pola „Nazwa klienta”. Pole możesz zostawić puste (przydaje się tylko w starszych Sunshine bez nowego API).</p>
+          <ul>
+            <li><b>Windows:</b> Ustawienia → System → Informacje → Nazwa urządzenia (albo komenda <code>hostname</code> w PowerShell).</li>
+            <li><b>Android:</b> Ustawienia → O tym telefonie → Nazwa urządzenia.</li>
+            <li><b>iOS / iPadOS:</b> Ustawienia → Ogólne → Informacje → Nazwa.</li>
+            <li><b>Linux / macOS:</b> komenda <code>hostname</code> w terminalu.</li>
+          </ul>
+          <p><b>Parowanie:</b> w Moonlight wybierz Add PC, wpisz IP hosta, uruchom parowanie i przepisz PIN tutaj, <i>zanim</i> zamkniesz okno w Moonlight. Jeśli masz kilka wpisów na liście — wybierz właściwy, a stary możesz anulować przyciskiem „Anuluj”. Parowanie czeka do ~10 s na dokończenie handshake z Moonlight.</p>
+        </div>
+      </details>
     </section>
 
     <!-- 03 Apps -->
@@ -690,7 +874,8 @@
           <div class="app-actions">
             <button class="btn btn-primary btn-install" id="steam-install" type="button"><span class="btn-label">Zainstaluj Steam</span></button>
           </div>
-          <div class="progress hidden" id="steam-progress" aria-hidden="true"><div class="progress-bar"></div></div>
+          <div class="progress-row"><span id="steam-stage">—</span><strong id="steam-percent">0%</strong></div>
+          <div class="progress hidden" id="steam-progress" aria-hidden="true"><div class="progress-bar" id="steam-progress-bar"></div></div>
           <pre class="log hidden" id="steam-log"></pre>
         </article>
 
@@ -706,12 +891,41 @@
           <div class="app-actions">
             <button class="btn btn-primary btn-install" id="prism-install" type="button"><span class="btn-label">Zainstaluj Prism</span></button>
           </div>
-          <div class="progress hidden" id="prism-progress" aria-hidden="true"><div class="progress-bar"></div></div>
+          <div class="progress-row"><span id="prism-stage">—</span><strong id="prism-percent">0%</strong></div>
+          <div class="progress hidden" id="prism-progress" aria-hidden="true"><div class="progress-bar" id="prism-progress-bar"></div></div>
           <pre class="log hidden" id="prism-log"></pre>
         </article>
       </div>
 
       <div class="hint-line">Po instalacji wybierz <b>Steam Big Picture</b> albo <b>Prism Launcher</b> na liście aplikacji w Moonlight.</div>
+    </section>
+
+    <!-- 04 Logi -->
+    <section class="card card-logs" id="card-logs" aria-labelledby="h-logs">
+      <div class="card-head">
+        <div class="card-num">04</div>
+        <div>
+          <h2 id="h-logs">Logi i diagnostyka</h2>
+          <p class="card-desc">Podgląd logów kontenera (odpowiednik <code>docker logs</code>), Sunshine, Tailscale, tunelu oraz instalatorów Steam i Prism.</p>
+        </div>
+      </div>
+      <div class="log-toolbar">
+        <div class="log-tabs" id="log-tabs" role="tablist" aria-label="Źródło logów">
+          <button class="log-tab active" data-source="docker" type="button">Docker</button>
+          <button class="log-tab" data-source="sunshine" type="button">Sunshine</button>
+          <button class="log-tab" data-source="tailscale" type="button">Tailscale</button>
+          <button class="log-tab" data-source="tunnel" type="button">Tunel</button>
+          <button class="log-tab" data-source="steam" type="button">Steam</button>
+          <button class="log-tab" data-source="prism" type="button">Prism</button>
+        </div>
+        <div class="log-controls">
+          <label class="log-auto"><input type="checkbox" id="log-auto" checked> auto-odświeżanie</label>
+          <button class="btn btn-ghost btn-sm" id="log-refresh" type="button">Odśwież</button>
+          <button class="btn btn-ghost btn-sm" id="log-copy" type="button">Kopiuj</button>
+        </div>
+      </div>
+      <div class="log-meta" id="log-meta">—</div>
+      <pre class="log log-full" id="log-output">Ładowanie logów…</pre>
     </section>
   </main>
 
@@ -735,6 +949,12 @@
   let refreshing = false;
   let hostInit = false;
   let lastStatus = null;
+  let pendingClients = [];
+  let selectedPairingId = '';
+  let logSource = 'docker';
+  let logBusy = false;
+  let logTimer = null;
+  let lastLogText = '';
 
   async function request(path, options) {
     const opts = Object.assign({ cache: 'no-store' }, options || {});
@@ -866,6 +1086,169 @@
     }
   }
 
+  function renderTunnel(t) {
+    t = t || {};
+    const pill = $('tunnel-pill');
+    const pillText = $('tunnel-pill-text');
+    const ready = $('tunnel-ready');
+    const wait = $('tunnel-wait');
+    const errBox = $('tunnel-error');
+    const logWrap = $('tunnel-log-wrap');
+
+    if (!t.enabled) {
+      setPill(pill, pillText, 'warn', 'wyłączony');
+      setHidden(ready, true);
+      setHidden(wait, true);
+      errBox.textContent = t.hint || 'Tunel publiczny jest wyłączony (STREAMHOST_TUNNEL=0).';
+      setHidden(errBox, false);
+    } else if (t.url) {
+      setPill(pill, pillText, 'ok', 'gotowy');
+      const url = t.url_with_token || t.url;
+      $('tunnel-url').textContent = url;
+      $('tunnel-open').href = url;
+      setHidden(ready, false);
+      setHidden(wait, true);
+      setHidden(errBox, true);
+    } else if (t.error) {
+      setPill(pill, pillText, 'bad', 'błąd');
+      setHidden(ready, true);
+      setHidden(wait, true);
+      errBox.textContent = t.error;
+      setHidden(errBox, false);
+    } else if (!t.available) {
+      setPill(pill, pillText, 'bad', 'brak cloudflared');
+      setHidden(ready, true);
+      setHidden(wait, true);
+      errBox.textContent = t.hint || 'Brak cloudflared w obrazie.';
+      setHidden(errBox, false);
+    } else {
+      setPill(pill, pillText, 'busy', t.running ? 'uruchamiam…' : 'czekam…');
+      setHidden(ready, true);
+      setHidden(wait, false);
+      setHidden(errBox, true);
+    }
+
+    const lines = Array.isArray(t.log_tail) ? t.log_tail : [];
+    if (lines.length) {
+      $('tunnel-log').textContent = lines.join('\n');
+      setHidden(logWrap, false);
+    } else {
+      setHidden(logWrap, true);
+    }
+
+    const altWrap = $('panel-alt-wrap');
+    const altList = $('panel-alt-list');
+    const urls = Array.isArray(t.urls) ? t.urls : [];
+    altList.textContent = '';
+    if (urls.length) {
+      urls.forEach((entry) => {
+        const row = document.createElement('div');
+        row.className = 'url-item';
+        const link = document.createElement('a');
+        link.href = entry.url;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.textContent = entry.url;
+        link.style.color = '#cfe6ff';
+        link.style.fontFamily = 'var(--mono)';
+        const label = document.createElement('span');
+        label.textContent = entry.label || '';
+        row.appendChild(link);
+        row.appendChild(label);
+        altList.appendChild(row);
+      });
+      setHidden(altWrap, false);
+    } else {
+      setHidden(altWrap, true);
+    }
+  }
+
+  function renderPending(sun) {
+    const list = $('pending-list');
+    const apiError = $('sun-api-error');
+    const pending = Array.isArray(sun.pending) ? sun.pending : [];
+    pendingClients = pending;
+    if (selectedPairingId && !pending.some((p) => p.id === selectedPairingId)) {
+      selectedPairingId = '';
+    }
+    if (!selectedPairingId && pending.length) selectedPairingId = pending[pending.length - 1].id;
+
+    list.textContent = '';
+    if (!pending.length) {
+      const empty = document.createElement('div');
+      empty.className = 'pending-empty';
+      if (sun.legacy_api) {
+        empty.textContent = 'Starsze API Sunshine — wpisz nazwę klienta ręcznie w polu powyżej.';
+      } else if (!sun.api_ok) {
+        empty.textContent = 'Nie mogę pobrać listy parowań z Sunshine — sprawdź log Sunshine.';
+      } else {
+        empty.textContent = 'Brak oczekującego klienta. W Moonlight wybierz Add PC, wpisz IP hosta i uruchom parowanie.';
+      }
+      list.appendChild(empty);
+    } else {
+      pending.forEach((pair) => {
+        const item = document.createElement('div');
+        item.className = 'pending-item' + (pair.id === selectedPairingId ? ' selected' : '');
+        item.dataset.id = pair.id;
+        item.tabIndex = 0;
+        item.setAttribute('role', 'button');
+        item.setAttribute('aria-pressed', pair.id === selectedPairingId ? 'true' : 'false');
+
+        const main = document.createElement('div');
+        main.className = 'pending-main';
+        const nameEl = document.createElement('div');
+        nameEl.className = 'pending-name';
+        nameEl.textContent = pair.name || 'klient';
+        const metaEl = document.createElement('div');
+        metaEl.className = 'pending-meta';
+        metaEl.textContent = (pair.address || 'brak adresu') + ' · id ' + String(pair.id).slice(0, 8) + '…';
+        main.appendChild(nameEl);
+        main.appendChild(metaEl);
+
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'btn btn-ghost btn-sm';
+        cancelBtn.textContent = 'Anuluj';
+        cancelBtn.addEventListener('click', async (ev) => {
+          ev.stopPropagation();
+          cancelBtn.disabled = true;
+          try {
+            const res = await request('/api/pair/cancel', {
+              method: 'POST',
+              body: { pairing_id: pair.id }
+            });
+            showPinResult(res.ok ? 'success' : 'error', res.message || (res.ok ? 'Anulowano.' : 'Nie udało się anulować.'));
+          } catch (e) {
+            showPinResult('error', e.message || 'Błąd anulowania parowania.');
+          }
+          await refresh();
+        });
+
+        item.addEventListener('click', () => {
+          selectedPairingId = pair.id;
+          renderPending(lastStatus && lastStatus.sunshine ? lastStatus.sunshine : {});
+        });
+        item.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            selectedPairingId = pair.id;
+            renderPending(lastStatus && lastStatus.sunshine ? lastStatus.sunshine : {});
+          }
+        });
+        item.appendChild(main);
+        item.appendChild(cancelBtn);
+        list.appendChild(item);
+      });
+    }
+
+    if (sun.api_error) {
+      apiError.textContent = sun.api_error;
+      setHidden(apiError, false);
+    } else {
+      setHidden(apiError, true);
+    }
+  }
+
   function renderSunshine(s) {
     const sun = s.system && s.system.sunshine || {};
     const passReady = s.sunshine && s.sunshine.pass_ready;
@@ -878,6 +1261,7 @@
     } else {
       setPill(pill, text, 'bad', 'offline');
     }
+    renderPending(s.sunshine || {});
   }
 
   function renderApp(app, data) {
@@ -908,6 +1292,34 @@
     }
 
     setHidden(progress, !data.installing);
+    const bar = $(app + '-progress-bar');
+    const pct = typeof data.progress === 'number' ? Math.max(0, Math.min(100, data.progress)) : 0;
+    if (data.installing) {
+      if (pct > 0) {
+        bar.classList.add('determinate');
+        bar.style.width = pct + '%';
+      } else {
+        bar.classList.remove('determinate');
+        bar.style.width = '';
+      }
+      $(app + '-stage').textContent = data.stage || 'instalacja…';
+      $(app + '-percent').textContent = pct + '%';
+    } else if (data.installed) {
+      bar.classList.add('determinate');
+      bar.style.width = '100%';
+      $(app + '-stage').textContent = 'zainstalowany';
+      $(app + '-percent').textContent = '100%';
+    } else if (data.exit !== null && data.exit !== undefined && data.exit !== 0) {
+      bar.classList.add('determinate');
+      bar.style.width = '100%';
+      $(app + '-stage').textContent = data.stage || 'błąd instalacji';
+      $(app + '-percent').textContent = 'błąd';
+    } else {
+      bar.classList.remove('determinate');
+      bar.style.width = '';
+      $(app + '-stage').textContent = data.stage || 'nie zainstalowany';
+      $(app + '-percent').textContent = '0%';
+    }
 
     const lines = Array.isArray(data.log) ? data.log : [];
     const showLog = data.installing || (lines.length > 0 && !data.installed);
@@ -929,6 +1341,7 @@
     $('pill-connection-text').textContent = 'panel online';
 
     renderSystem(s);
+    renderTunnel(s.tunnel || {});
     renderTailscale(s);
     renderSunshine(s);
     const apps = s.apps || {};
@@ -970,6 +1383,96 @@
     box.textContent = message;
     setHidden(box, false);
   }
+
+  async function refreshLogs() {
+    if (logBusy) return;
+    logBusy = true;
+    try {
+      const res = await request('/api/logs?source=' + encodeURIComponent(logSource) + '&lines=250');
+      const lines = Array.isArray(res.lines) ? res.lines : [];
+      const text = lines.length ? lines.join('\n') : (res.note || '(brak logów)');
+      const out = $('log-output');
+      const wasNearBottom = out.scrollTop + out.clientHeight >= out.scrollHeight - 30;
+      if (text !== lastLogText) {
+        out.textContent = text;
+        lastLogText = text;
+        if (wasNearBottom) out.scrollTop = out.scrollHeight;
+      }
+      $('log-meta').textContent = (res.available ? 'źródło: ' : 'brak pliku: ') +
+        (res.path || '—') + ' · ' + lines.length + ' linii · ' + new Date().toLocaleTimeString();
+    } catch (e) {
+      $('log-meta').textContent = 'błąd pobierania logów: ' + (e.message || 'nieznany');
+    } finally {
+      logBusy = false;
+    }
+  }
+
+  function scheduleLogs() {
+    if (logTimer) clearInterval(logTimer);
+    logTimer = setInterval(() => {
+      if ($('log-auto').checked) refreshLogs();
+    }, 2000);
+  }
+
+  // Logi: zakładki
+  document.querySelectorAll('.log-tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('.log-tab').forEach((el) => el.classList.remove('active'));
+      tab.classList.add('active');
+      logSource = tab.dataset.source || 'docker';
+      lastLogText = '';
+      $('log-output').textContent = 'Ładowanie…';
+      refreshLogs();
+    });
+  });
+  $('log-refresh').addEventListener('click', refreshLogs);
+  $('log-copy').addEventListener('click', async () => {
+    const text = $('log-output').textContent || '';
+    const btn = $('log-copy');
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(text);
+      btn.textContent = 'Skopiowano ✓';
+    } catch (e) {
+      btn.textContent = 'Zaznacz i skopiuj';
+    }
+    setTimeout(() => { btn.textContent = 'Kopiuj'; }, 1500);
+  });
+
+  // Tunel publiczny: kopiuj / ponów
+  $('btn-copy-tunnel').addEventListener('click', async () => {
+    const url = $('tunnel-url').textContent.trim();
+    if (!url || url === '—') return;
+    const btn = $('btn-copy-tunnel');
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(url);
+      else {
+        const ta = document.createElement('textarea');
+        ta.value = url; ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+      }
+      btn.textContent = 'Skopiowano ✓';
+    } catch (e) {
+      btn.textContent = 'Zaznacz i skopiuj';
+    }
+    setTimeout(() => { btn.textContent = 'Kopiuj'; }, 1600);
+  });
+  $('btn-tunnel-restart').addEventListener('click', async () => {
+    const btn = $('btn-tunnel-restart');
+    btn.disabled = true;
+    try {
+      await request('/api/tunnel/restart', { method: 'POST', body: {} });
+    } catch (e) {
+      const box = $('tunnel-error');
+      box.textContent = e.message || 'Nie udało się ponowić tunelu.';
+      setHidden(box, false);
+    }
+    btn.disabled = false;
+    await refresh();
+  });
+
+  $('btn-pending-refresh').addEventListener('click', async () => {
+    await refresh();
+  });
 
   // Tailscale form
   $('ts-form').addEventListener('submit', async (ev) => {
@@ -1043,7 +1546,7 @@
   $('pin-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const pin = $('pin-input').value.trim();
-    const name = $('name-input').value.trim() || 'moj-klient';
+    const name = $('name-input').value.trim();
     if (!/^\d{4}$/.test(pin)) {
       showPinResult('error', 'Wpisz 4-cyfrowy PIN widoczny w Moonlight.');
       $('pin-input').focus();
@@ -1052,11 +1555,13 @@
     const btn = $('pin-submit');
     const label = btn.querySelector('.btn-label');
     btn.disabled = true;
-    label.textContent = 'Paruję…';
+    label.textContent = 'Paruję… czekam na Moonlight';
     try {
+      const payload = { pin: pin, name: name };
+      if (selectedPairingId) payload.pairing_id = selectedPairingId;
       const res = await request('/api/pair', {
         method: 'POST',
-        body: { pin: pin, name: name }
+        body: payload
       });
       if (res.ok) {
         showPinResult('success', res.message || 'Sparowano klienta.');
@@ -1069,6 +1574,7 @@
     }
     btn.disabled = false;
     label.textContent = 'Sparuj klienta';
+    await refresh();
   });
 
   // App install buttons
@@ -1097,6 +1603,8 @@
   });
 
   refresh().then(() => scheduleRefresh(1500));
+  refreshLogs();
+  scheduleLogs();
 })();
 </script>
 </body>

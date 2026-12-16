@@ -24,6 +24,7 @@ import hmac
 import json
 import os
 import re
+import secrets
 import shutil
 import socket
 import ssl
@@ -32,6 +33,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -54,6 +56,23 @@ TAILSCALE = os.environ.get("STREAMHOST_TAILSCALE_BIN", "tailscale")
 TAILSCALED_LOG = Path(os.environ.get("STREAMHOST_TAILSCALED_LOG", str(LOG_DIR / "tailscaled.log")))
 TAILSCALE_UP_LOG = LOG_DIR / "tailscale-up.log"
 DEFAULT_TS_HOSTNAME = os.environ.get("TS_HOSTNAME", "gpu-stream") or "gpu-stream"
+
+CONTAINER_LOG = Path(
+    os.environ.get("STREAMHOST_CONTAINER_LOG", str(STATE_DIR / "container.log"))
+)
+TUNNEL_BIN = os.environ.get("STREAMHOST_TUNNEL_BIN", "cloudflared")
+TUNNEL_MODE = os.environ.get("STREAMHOST_TUNNEL", "auto").strip().lower()
+TUNNEL_LOG = Path(os.environ.get("STREAMHOST_TUNNEL_LOG", str(LOG_DIR / "cloudflared.log")))
+TUNNEL_TOKEN_FILE = Path(
+    os.environ.get("STREAMHOST_PANEL_TOKEN_FILE", str(STATE_DIR / "panel_token"))
+)
+TUNNEL_URL_RE = re.compile(r"https://[A-Za-z0-9-]+\.trycloudflare\.com")
+try:
+    PAIR_TIMEOUT = max(5.0, float(os.environ.get("STREAMHOST_PAIR_TIMEOUT", "20")))
+except ValueError:
+    PAIR_TIMEOUT = 20.0
+PAIRING_ID_RE = re.compile(r"^[0-9a-fA-F]{32}$")
+TOKEN_COOKIE = "streamhost_token"
 
 APPS_SCRIPT = os.environ.get("STREAMHOST_APPS_SCRIPT", "/usr/local/bin/streamhost-apps.sh")
 STEAM_PATHS = [
@@ -102,6 +121,19 @@ TS_JOB = {
 APP_LOCK = threading.RLock()
 APP_JOBS: dict[str, dict] = {}
 
+TUNNEL_LOCK = threading.RLock()
+TUNNEL_PROC: subprocess.Popen | None = None
+TUNNEL_GEN = 0
+TUNNEL_JOB = {
+    "running": False,
+    "url": None,
+    "error": None,
+    "lines": [],
+    "started": 0.0,
+    "exit": None,
+}
+TOKEN_LOCK = threading.Lock()
+
 GPU_CACHE = {"ts": 0.0, "data": None}
 GPU_LOCK = threading.Lock()
 
@@ -125,6 +157,326 @@ def append_line(path: Path, line: str) -> None:
             handle.write(line.rstrip("\n") + "\n")
     except OSError:
         pass
+
+
+def read_log_lines(path: Path, limit: int = 200) -> list[str]:
+    try:
+        size = path.stat().st_size
+        if size > 2_000_000:
+            with open(path, "rb") as handle:
+                handle.seek(max(0, size - 500_000))
+                text = handle.read().decode("utf-8", errors="replace")
+        else:
+            text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    return text.splitlines()[-limit:]
+
+
+def logs_payload(source: str, limit: int) -> tuple[int, dict]:
+    limit = max(10, min(limit, 1000))
+    source = source.strip().lower()
+    if source in ("docker", "container"):
+        path = CONTAINER_LOG
+        lines = read_log_lines(path, limit)
+        return 200, {
+            "ok": True,
+            "source": "docker",
+            "path": str(path),
+            "available": path.is_file(),
+            "lines": lines,
+            "note": "" if path.is_file() else "Brak mirrora logów kontenera — zrestartuj kontener po aktualizacji obrazu.",
+        }
+    if source == "sunshine":
+        candidates = [
+            SUNSHINE_HOME / ".config" / "sunshine" / "sunshine.log",
+            LOG_DIR / "sunshine.log",
+        ]
+        path = next((item for item in candidates if item.is_file()), candidates[0])
+        lines = read_log_lines(path, limit)
+        return 200, {
+            "ok": True,
+            "source": source,
+            "path": str(path),
+            "available": path.is_file(),
+            "lines": lines,
+            "note": "" if path.is_file() else "Sunshine nie zapisał jeszcze logu.",
+        }
+    if source == "tailscale":
+        chunks: list[str] = []
+        paths: list[str] = []
+        for label, path in (("tailscale-up", TAILSCALE_UP_LOG), ("tailscaled", TAILSCALED_LOG)):
+            if path.is_file():
+                paths.append(str(path))
+                lines = read_log_lines(path, max(20, limit // 2))
+                if lines:
+                    chunks.append(f"--- {label}: {path} ---")
+                    chunks.extend(lines)
+        available = bool(paths)
+        return 200, {
+            "ok": True,
+            "source": source,
+            "path": ", ".join(paths),
+            "available": available,
+            "lines": chunks[-limit:],
+            "note": "" if available else "Tailscale nie zapisał jeszcze logów.",
+        }
+    if source == "tunnel":
+        path = TUNNEL_LOG
+        lines = read_log_lines(path, limit)
+        return 200, {
+            "ok": True,
+            "source": source,
+            "path": str(path),
+            "available": path.is_file(),
+            "lines": lines,
+            "note": "" if path.is_file() else "Tunel nie zapisał jeszcze logu.",
+        }
+    if source in ("steam", "prism"):
+        path = app_log_path(source)
+        lines = read_log_lines(path, limit)
+        return 200, {
+            "ok": True,
+            "source": source,
+            "path": str(path),
+            "available": path.is_file(),
+            "lines": lines,
+            "note": "" if path.is_file() else "Instalator nie zapisał jeszcze logu.",
+        }
+    return 400, {
+        "ok": False,
+        "error": "Nieznane źródło logów (dozwolone: docker, sunshine, tailscale, tunnel, steam, prism).",
+    }
+
+
+def tunnel_enabled() -> bool:
+    return TUNNEL_MODE not in ("0", "off", "false", "no", "none", "disabled")
+
+
+def tunnel_binary_path() -> str | None:
+    if executable_exists(TUNNEL_BIN):
+        return TUNNEL_BIN
+    found = shutil.which(TUNNEL_BIN)
+    return found if found and executable_exists(found) else None
+
+
+def public_token() -> str:
+    configured = os.environ.get("STREAMHOST_PANEL_TOKEN", "").strip()
+    if configured:
+        return configured
+    with TOKEN_LOCK:
+        try:
+            if TUNNEL_TOKEN_FILE.is_file():
+                value = TUNNEL_TOKEN_FILE.read_text(encoding="utf-8", errors="replace").strip()
+                if value:
+                    return value
+        except OSError:
+            pass
+        value = secrets.token_hex(16)
+        try:
+            TUNNEL_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+            TUNNEL_TOKEN_FILE.write_text(value + "\n", encoding="utf-8")
+            os.chmod(TUNNEL_TOKEN_FILE, 0o600)
+        except OSError:
+            pass
+        return value
+
+
+def tunnel_url_with_token(url: str | None) -> str | None:
+    if not url:
+        return None
+    if not tunnel_enabled():
+        return url
+    return f"{url.rstrip('/')}/?token={urllib.parse.quote(public_token())}"
+
+
+def panel_urls() -> list[dict]:
+    """Adresy awaryjne panelu (localhost / LAN / własny URL z env)."""
+    found: list[dict] = []
+    seen: set[str] = set()
+
+    def add(url: str, label: str) -> None:
+        url = url.strip().rstrip("/")
+        if not url or url in seen:
+            return
+        seen.add(url)
+        found.append({"url": url, "label": label})
+
+    configured = os.environ.get("STREAMHOST_PANEL_PUBLIC_URL", "").strip()
+    for item in re.split(r"[,\s]+", configured):
+        if item:
+            if "://" not in item:
+                item = "http://" + item
+            add(item, "skonfigurowany adres (STREAMHOST_PANEL_PUBLIC_URL)")
+    add(f"http://localhost:{PANEL_PORT}", "ten komputer (host / WSL)")
+    try:
+        host = socket.gethostname().strip()
+        if host:
+            add(f"http://{host}:{PANEL_PORT}", f"nazwa hosta ({host})")
+    except OSError:
+        pass
+    if shutil.which("ip"):
+        try:
+            result = subprocess.run(
+                ["ip", "-4", "-o", "addr", "show", "scope", "global"],
+                capture_output=True,
+                text=True,
+                timeout=2,
+                check=False,
+            )
+            for match in re.finditer(r"\binet (\d+\.\d+\.\d+\.\d+)/", result.stdout):
+                add(f"http://{match.group(1)}:{PANEL_PORT}", "adres IP tego hosta / kontenera")
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return found
+
+
+def tunnel_status() -> dict:
+    enabled = tunnel_enabled()
+    binary = tunnel_binary_path()
+    with TUNNEL_LOCK:
+        running = bool(TUNNEL_JOB["running"])
+        url = TUNNEL_JOB["url"]
+        error = TUNNEL_JOB["error"]
+        lines = list(TUNNEL_JOB["lines"][-30:])
+    if not enabled:
+        hint = "Tunel publiczny wyłączony (STREAMHOST_TUNNEL=0)."
+    elif not binary:
+        hint = "Brak cloudflared w obrazie — panel działa tylko lokalnie / w sieci LAN."
+        if running:
+            error = error or hint
+    else:
+        hint = ""
+    return {
+        "enabled": enabled,
+        "available": bool(binary),
+        "running": running,
+        "url": url,
+        "url_with_token": tunnel_url_with_token(url) if enabled else url,
+        "error": error,
+        "hint": hint,
+        "log_tail": (lines or read_log_lines(TUNNEL_LOG, 20)),
+        "urls": panel_urls(),
+    }
+
+
+def _tunnel_worker(gen: int) -> None:
+    global TUNNEL_PROC
+    binary = tunnel_binary_path()
+    if not binary:
+        with TUNNEL_LOCK:
+            if gen == TUNNEL_GEN:
+                TUNNEL_JOB.update(
+                    {"running": False, "error": "Nie znaleziono binarki cloudflared.", "exit": 127}
+                )
+        return
+    cmd = [
+        binary,
+        "tunnel",
+        "--no-autoupdate",
+        "--url",
+        f"http://127.0.0.1:{PANEL_PORT}",
+    ]
+    try:
+        TUNNEL_LOG.parent.mkdir(parents=True, exist_ok=True)
+        append_line(TUNNEL_LOG, f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} ---")
+        with subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            text=True,
+            bufsize=1,
+            start_new_session=True,
+        ) as proc:
+            with TUNNEL_LOCK:
+                if gen == TUNNEL_GEN:
+                    TUNNEL_PROC = proc
+            assert proc.stdout is not None
+            for raw_line in proc.stdout:
+                line = raw_line.rstrip("\n")
+                if not line.strip():
+                    continue
+                append_line(TUNNEL_LOG, line[:600])
+                with TUNNEL_LOCK:
+                    if gen != TUNNEL_GEN:
+                        continue
+                    TUNNEL_JOB["lines"].append(line[:600])
+                    if len(TUNNEL_JOB["lines"]) > 80:
+                        TUNNEL_JOB["lines"] = TUNNEL_JOB["lines"][-80:]
+                match = TUNNEL_URL_RE.search(line)
+                if match:
+                    url = match.group(0)
+                    with TUNNEL_LOCK:
+                        if gen == TUNNEL_GEN:
+                            TUNNEL_JOB["url"] = url
+                            TUNNEL_JOB["error"] = None
+                    token_url = tunnel_url_with_token(url)
+                    print(f"[panel] publiczny URL panelu: {token_url}", flush=True)
+            returncode = proc.wait()
+        with TUNNEL_LOCK:
+            if gen == TUNNEL_GEN:
+                TUNNEL_JOB["exit"] = returncode
+                TUNNEL_JOB["url"] = None
+                if returncode != 0:
+                    last = next((x for x in reversed(TUNNEL_JOB["lines"]) if x.strip()), "")
+                    detail = f": {last[:200]}" if last else ""
+                    TUNNEL_JOB["error"] = f"cloudflared zakończył się kodem {returncode}{detail}"
+    except FileNotFoundError:
+        with TUNNEL_LOCK:
+            if gen == TUNNEL_GEN:
+                TUNNEL_JOB["error"] = "Nie znaleziono binarki cloudflared."
+    except Exception as exc:  # noqa: BLE001 - panel nie może umrzeć od błędu tunelu
+        with TUNNEL_LOCK:
+            if gen == TUNNEL_GEN:
+                TUNNEL_JOB["error"] = f"Błąd tunelu publicznego: {exc}"
+    finally:
+        with TUNNEL_LOCK:
+            if gen == TUNNEL_GEN:
+                TUNNEL_PROC = None
+                TUNNEL_JOB["running"] = False
+
+
+def start_tunnel(force: bool = False) -> dict:
+    global TUNNEL_GEN
+    if not tunnel_enabled():
+        return {"ok": False, "enabled": False, "error": "Tunel publiczny jest wyłączony."}
+    if not tunnel_binary_path():
+        return {"ok": False, "enabled": True, "error": "Brak cloudflared w obrazie."}
+    with TUNNEL_LOCK:
+        proc = TUNNEL_PROC
+        if TUNNEL_JOB["running"] and not force:
+            return {"ok": True, "running": True}
+        if proc is not None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+        TUNNEL_GEN += 1
+        gen = TUNNEL_GEN
+        TUNNEL_JOB.update(
+            {
+                "running": True,
+                "url": None,
+                "error": None,
+                "lines": [],
+                "started": time.time(),
+                "exit": None,
+            }
+        )
+    thread = threading.Thread(
+        target=_tunnel_worker, args=(gen,), name="public-tunnel", daemon=True
+    )
+    thread.start()
+    return {"ok": True, "started": True}
+
+
+def clean_client_name(raw: str) -> str:
+    value = re.sub(r"[\x00-\x1f\x7f]", "", str(raw or "")).strip() or "klient"
+    encoded = value.encode("utf-8")
+    if len(encoded) > 128:
+        value = encoded[:128].decode("utf-8", errors="ignore").strip() or "klient"
+    return value
 
 
 def executable_exists(path: str) -> bool:
@@ -492,6 +844,40 @@ def start_app_install(app: str) -> tuple[int, dict]:
     return 200, {"ok": True, "started": True}
 
 
+def app_progress(app: str, installed: bool, installing: bool, exit_code: int | None, lines: list[str]) -> tuple[int, str]:
+    if installed:
+        return 100, "gotowe"
+    if not installing and exit_code not in (None, 0):
+        return 100, "błąd instalacji"
+    if not installing:
+        return 0, "nie zainstalowany"
+    text = "\n".join(lines[-60:]).lower()
+    stages: list[tuple[str, int, str]] = []
+    if app == "steam":
+        stages = [
+            ("przygotowuję repozytoria", 10, "repozytoria"),
+            ("instaluję biblioteki systemowe", 25, "biblioteki systemowe"),
+            ("pobieram oficjalny pakiet", 42, "pobieranie pakietu Valve"),
+            ("instaluję pakiet", 62, "instalacja zależności (apt)"),
+            ("dopisano aplikację", 95, "rejestracja w Sunshine"),
+            ("steam: gotowe", 100, "gotowe"),
+        ]
+    elif app == "prism":
+        stages = [
+            ("instaluję zależności", 15, "zależności Qt + Java"),
+            ("pobieram", 55, "pobieranie Prism Launcher"),
+            ("dopisano aplikację", 90, "rejestracja w Sunshine"),
+            ("prism launcher: gotowe", 100, "gotowe"),
+        ]
+    progress, stage = 5, "start instalatora"
+    for needle, value, label in stages:
+        if needle in text:
+            progress, stage = value, label
+    if progress >= 100:
+        progress = 99
+    return progress, stage
+
+
 def app_status(app: str) -> dict:
     installed = app_installed(app)
     installing = False
@@ -506,11 +892,14 @@ def app_status(app: str) -> dict:
                 job["exit"] = returncode
             exit_code = job["exit"]
     lines = tail_lines(app_log_path(app), 25)
+    progress, stage = app_progress(app, installed, installing, exit_code, lines)
     return {
         "name": APP_NAMES.get(app, app),
         "installed": installed,
         "installing": installing,
         "exit": exit_code,
+        "progress": progress,
+        "stage": stage,
         "log": lines,
     }
 
@@ -518,113 +907,209 @@ def app_status(app: str) -> dict:
 # ---------------------------------------------------------------------------
 # Sunshine / parowanie
 # ---------------------------------------------------------------------------
-def pair_client(pin: str, name: str) -> dict:
-    password = read_sunshine_pass()
-    if not password:
-        return {
-            "ok": False,
-            "message": "Sunshine nie ma jeszcze wygenerowanego hasła Web UI — poczekaj chwilę po starcie kontenera.",
-        }
-    token = base64.b64encode(f"{SUNSHINE_USER}:{password}".encode("utf-8")).decode("ascii")
+def _no_redirect_opener() -> urllib.request.OpenerDirector:
     context = ssl._create_unverified_context()
 
     class _NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
             return None
 
-    opener = urllib.request.build_opener(
+    return urllib.request.build_opener(
         urllib.request.HTTPSHandler(context=context), _NoRedirect()
     )
 
-    def api_call(method: str, payload: dict | None = None) -> tuple[int, str]:
-        data = json.dumps(payload).encode("utf-8") if payload is not None else None
-        headers = {
-            "Accept": "application/json",
-            "Authorization": f"Basic {token}",
-        }
-        if data is not None:
-            headers["Content-Type"] = "application/json"
-        request = urllib.request.Request(
-            f"{SUNSHINE_API}/api/pin", data=data, method=method, headers=headers
+
+def sunshine_request(
+    method: str, payload: dict | None = None, timeout: float = 5.0
+) -> tuple[int, str]:
+    """Wywołanie lokalnego REST API Sunshine. -1 = błąd połączenia."""
+    password = read_sunshine_pass()
+    if not password:
+        return 0, (
+            "Sunshine nie ma jeszcze wygenerowanego hasła Web UI — poczekaj chwilę "
+            "po starcie kontenera."
         )
-        try:
-            with opener.open(request, timeout=10) as response:
-                return response.status, response.read().decode("utf-8", errors="replace")
-        except urllib.error.HTTPError as exc:
-            return exc.code, exc.read().decode("utf-8", errors="replace").strip()
-
-    def http_error(code: int, body: str) -> dict:
-        if code == 401:
-            message = "Sunshine odrzucił hasło Web UI (401) — sprawdź plik .sunshine_webui_pass."
-        elif code == 307:
-            message = (
-                "Sunshine nie ma załadowanego konta Web UI (przekierowanie na /welcome) — "
-                "zrestartuj kontener albo odtwórz konto przez streamhost-setup.sh creds."
-            )
-        elif code == 400:
-            message = "Sunshine odrzucił żądanie (400) — sprawdź PIN i nazwę klienta."
-        else:
-            message = f"Sunshine zwrócił błąd HTTP {code}."
-        if body:
-            message += f" {body[:200]}"
-        return {"ok": False, "message": message}
-
+    token = base64.b64encode(f"{SUNSHINE_USER}:{password}".encode("utf-8")).decode("ascii")
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {
+        "Accept": "application/json",
+        "Authorization": f"Basic {token}",
+    }
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    request = urllib.request.Request(
+        f"{SUNSHINE_API}/api/pin", data=data, method=method, headers=headers
+    )
     try:
-        # Sunshine >= 2026.9: para się przez pairing_id oczekującego klienta.
-        get_status, get_body = api_call("GET")
-        pairing: dict | None = None
-        legacy_api = False
-        if get_status == 200:
-            try:
-                pending_data = json.loads(get_body) if get_body.strip() else None
-            except json.JSONDecodeError:
-                pending_data = None
-            if isinstance(pending_data, dict) and isinstance(pending_data.get("pairings"), list):
-                pending = [p for p in pending_data["pairings"] if isinstance(p, dict)]
-                if not pending:
+        with _no_redirect_opener().open(request, timeout=timeout) as response:
+            return response.status, response.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode("utf-8", errors="replace").strip()
+    except urllib.error.URLError as exc:
+        return -1, f"Nie mogę połączyć się z Sunshine ({SUNSHINE_API}): {exc.reason}"
+    except OSError as exc:
+        return -1, f"Błąd połączenia z Sunshine: {exc}"
+
+
+def _sunshine_http_message(code: int, body: str) -> str:
+    if code == 401:
+        message = "Sunshine odrzucił hasło Web UI (401) — sprawdź plik .sunshine_webui_pass."
+    elif code == 307:
+        message = (
+            "Sunshine nie ma załadowanego konta Web UI (przekierowanie na /welcome) — "
+            "zrestartuj kontener albo odtwórz konto przez streamhost-setup.sh creds."
+        )
+    elif code == 400:
+        message = "Sunshine odrzucił żądanie (400) — sprawdź PIN, pairing_id i nazwę klienta."
+    elif code in (404, 405):
+        message = "Sunshine nie udostępnia tego endpointu API."
+    else:
+        message = f"Sunshine zwrócił błąd HTTP {code}."
+    if body:
+        message += f" {body[:240]}"
+    return message
+
+
+def sunshine_pending() -> dict:
+    status, body = sunshine_request("GET", timeout=4)
+    if status == 0:
+        return {"api_ok": False, "pending": [], "legacy": False, "error": body}
+    if status == -1:
+        return {"api_ok": False, "pending": [], "legacy": False, "error": body}
+    if status in (404, 405):
+        return {"api_ok": True, "pending": [], "legacy": True, "error": ""}
+    if status != 200:
+        return {
+            "api_ok": False,
+            "pending": [],
+            "legacy": False,
+            "error": _sunshine_http_message(status, body),
+        }
+    try:
+        parsed = json.loads(body) if body.strip() else None
+    except json.JSONDecodeError:
+        parsed = None
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("pairings"), list):
+        return {"api_ok": True, "pending": [], "legacy": True, "error": ""}
+    pending: list[dict] = []
+    for item in parsed["pairings"]:
+        if not isinstance(item, dict):
+            continue
+        pairing_id = str(item.get("id") or "").strip()
+        if not pairing_id:
+            continue
+        pending.append(
+            {
+                "id": pairing_id,
+                "name": clean_client_name(item.get("name") or ""),
+                "address": str(item.get("address") or ""),
+            }
+        )
+    return {"api_ok": True, "pending": pending, "legacy": False, "error": ""}
+
+
+def cancel_pairing(pairing_id: str) -> dict:
+    if not PAIRING_ID_RE.match(pairing_id):
+        return {"ok": False, "message": "Nieprawidłowy pairing_id."}
+    status, body = sunshine_request("DELETE", {"pairing_id": pairing_id}, timeout=5)
+    if status in (404, 405):
+        return {
+            "ok": False,
+            "message": "To wydanie Sunshine nie obsługuje anulowania parowania (starsze API).",
+        }
+    if status != 200:
+        if status == -1 or status == 0:
+            return {"ok": False, "message": body}
+        return {"ok": False, "message": _sunshine_http_message(status, body)}
+    try:
+        parsed = json.loads(body) if body.strip() else {}
+    except json.JSONDecodeError:
+        parsed = {}
+    if isinstance(parsed, dict) and parsed.get("status") is False:
+        return {
+            "ok": False,
+            "message": "Nie udało się anulować — sesja parowania mogła już wygasnąć.",
+        }
+    return {"ok": True, "message": "Anulowano oczekujące parowanie."}
+
+
+def pair_client(pin: str, name: str, pairing_id: str = "") -> dict:
+    chosen_id = pairing_id.strip()
+    if chosen_id and not PAIRING_ID_RE.match(chosen_id):
+        return {"ok": False, "message": "Nieprawidłowy pairing_id oczekującego klienta."}
+
+    get_status, get_body = sunshine_request("GET", timeout=5)
+    pairing: dict | None = None
+    legacy_api = False
+    if get_status == 0:
+        return {"ok": False, "message": get_body}
+    if get_status == -1:
+        return {"ok": False, "message": get_body}
+    if get_status == 200:
+        try:
+            pending_data = json.loads(get_body) if get_body.strip() else None
+        except json.JSONDecodeError:
+            pending_data = None
+        if isinstance(pending_data, dict) and isinstance(pending_data.get("pairings"), list):
+            pending = [p for p in pending_data["pairings"] if isinstance(p, dict) and p.get("id")]
+            if not pending:
+                return {
+                    "ok": False,
+                    "message": (
+                        "Brak oczekującego klienta Moonlight — najpierw wybierz Add PC "
+                        "w Moonlight, a gdy pokaże PIN, wpisz go tutaj (lista oczekujących "
+                        "odświeża się automatycznie)."
+                    ),
+                }
+            if chosen_id:
+                pairing = next(
+                    (p for p in pending if str(p.get("id")) == chosen_id), None
+                )
+                if pairing is None:
                     return {
                         "ok": False,
                         "message": (
-                            "Brak oczekującego klienta Moonlight — najpierw wybierz Add PC "
-                            "w Moonlight, a gdy pokaże PIN, wpisz go tutaj."
+                            "Wybrany klient nie jest już oczekujący (sesja wygasła lub została "
+                            "anulowana) — uruchom Add PC w Moonlight ponownie i odśwież listę."
                         ),
                     }
-                pairing = pending[0]
-                if not pairing.get("id"):
-                    return {
-                        "ok": False,
-                        "message": "Sunshine nie zwrócił pairing_id oczekującego klienta.",
-                    }
             else:
-                legacy_api = True
-        elif get_status in (404, 405):
-            # Starsze Sunshine nie ma GET /api/pin — stary format POST {pin, name}.
+                pairing = pending[-1]
+        else:
             legacy_api = True
-        else:
-            return http_error(get_status, get_body)
+    elif get_status in (404, 405):
+        legacy_api = True
+    else:
+        return {"ok": False, "message": _sunshine_http_message(get_status, get_body)}
 
-        if legacy_api:
-            chosen_name = name
-            post_payload = {"pin": pin, "name": chosen_name}
-        else:
-            assert pairing is not None
-            chosen_name = str(pairing.get("name") or name or "klient").strip()[:128] or "klient"
-            post_payload = {
-                "pairing_id": str(pairing["id"]),
-                "pin": pin,
-                "name": chosen_name,
-            }
-        post_status, post_body = api_call("POST", post_payload)
-    except urllib.error.URLError as exc:
-        return {
-            "ok": False,
-            "message": f"Nie mogę połączyć się z Sunshine ({SUNSHINE_API}): {exc.reason}",
+    if legacy_api:
+        chosen_name = clean_client_name(name)
+        post_payload = {"pin": pin, "name": chosen_name}
+    else:
+        assert pairing is not None
+        chosen_name = clean_client_name(str(pairing.get("name") or name))
+        chosen_id = str(pairing["id"])
+        post_payload = {
+            "pairing_id": chosen_id,
+            "pin": pin,
+            "name": chosen_name,
         }
-    except OSError as exc:
-        return {"ok": False, "message": f"Błąd połączenia z Sunshine: {exc}"}
 
+    post_status, post_body = sunshine_request("POST", post_payload, timeout=PAIR_TIMEOUT)
+    if post_status == 0:
+        return {"ok": False, "message": post_body}
+    if post_status == -1:
+        if "timed out" in post_body.lower():
+            return {
+                "ok": False,
+                "message": (
+                    "Minęło za dużo czasu, zanim Moonlight dokończył parowanie. Zostaw otwarte "
+                    "okno z PIN-em w Moonlight, odśwież listę klientów i spróbuj ponownie."
+                ),
+            }
+        return {"ok": False, "message": post_body}
     if post_status != 200:
-        return http_error(post_status, post_body)
+        return {"ok": False, "message": _sunshine_http_message(post_status, post_body)}
 
     ok = True
     detail = ""
@@ -643,11 +1128,18 @@ def pair_client(pin: str, name: str) -> dict:
             detail = post_body.strip()
 
     if not ok:
-        message = "Sunshine odrzucił PIN — sprawdź aktualny 4-cyfrowy PIN w Moonlight."
+        message = (
+            "Sunshine odrzucił PIN (albo klient Moonlight przerwał parowanie). "
+            "Sprawdź: 1) PIN jest aktualny z okna Moonlight, 2) w Moonlight nadal otwarte jest "
+            "okno parowania, 3) wybrany jest właściwy klient z listy oczekujących. "
+            "Możesz anulować stary wpis i ponowić Add PC w Moonlight."
+        )
         if detail:
             message += f" ({detail[:160]})"
         return {"ok": False, "message": message}
-    return {"ok": True, "message": f"Sparowano klienta „{chosen_name}” z Sunshine."}
+    suffix = f" (ID {chosen_id[:8]}…)" if chosen_id else ""
+    return {"ok": True, "message": f"Sparowano klienta „{chosen_name}” z Sunshine{suffix}."}
+
 
 # ---------------------------------------------------------------------------
 # Status
@@ -657,9 +1149,10 @@ def build_status() -> dict:
     sun_ok = port_open(SUNSHINE_PORT)
     pass_ready = find_pass_file() is not None
     gpu = gpu_info()
+    pending = sunshine_pending()
     return {
         "ok": True,
-        "version": "docker-panel-1",
+        "version": "docker-panel-2",
         "system": {
             "x11": {"ok": x11_ok(), "display": DISPLAY},
             "sunshine": {"ok": sun_ok, "port": SUNSHINE_PORT},
@@ -668,7 +1161,15 @@ def build_status() -> dict:
             "tun": {"ok": ts["tun"]},
         },
         "tailscale": ts,
-        "sunshine": {"pass_ready": pass_ready, "api": SUNSHINE_API},
+        "tunnel": tunnel_status(),
+        "sunshine": {
+            "pass_ready": pass_ready,
+            "api": SUNSHINE_API,
+            "api_ok": pending["api_ok"],
+            "pending": pending["pending"],
+            "legacy_api": pending["legacy"],
+            "api_error": pending["error"],
+        },
         "apps": {app: app_status(app) for app in APP_NAMES},
     }
 
@@ -689,12 +1190,13 @@ def load_html() -> bytes:
 
 
 class PanelHandler(BaseHTTPRequestHandler):
-    server_version = "streamhost-panel/1"
+    server_version = "streamhost-panel/2"
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt: str, *args) -> None:  # noqa: A003
         message = fmt % args
-        if "/api/status" in message or "/api/health" in message:
+        message = re.sub(r"(token=)[^&\s\"]+", r"\1***", message)
+        if "/api/status" in message or "/api/health" in message or "/api/logs" in message:
             return
         sys.stdout.write(f"[panel] {self.address_string()} {message}\n")
         sys.stdout.flush()
@@ -714,17 +1216,27 @@ class PanelHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _send_bytes(self, status: int, content_type: str, body: bytes) -> None:
+    def _send_bytes(
+        self, status: int, content_type: str, body: bytes, extra_headers: list[tuple[str, str]] | None = None
+    ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        for key, value in extra_headers or []:
+            self.send_header(key, value)
         self._security_headers()
         self.end_headers()
         self.wfile.write(body)
 
-    def _authorized(self) -> bool:
-        if not PANEL_PASSWORD:
+    def _is_tunnel_request(self) -> bool:
+        host = (self.headers.get("Host") or "").split(":", 1)[0].strip().lower()
+        if host.endswith(".trycloudflare.com"):
             return True
+        return bool(self.headers.get("Cf-Connecting-Ip")) or bool(self.headers.get("Cf-Ray"))
+
+    def _basic_authorized(self) -> bool:
+        if not PANEL_PASSWORD:
+            return False
         header = self.headers.get("Authorization", "")
         if not header.startswith("Basic "):
             return False
@@ -739,9 +1251,43 @@ class PanelHandler(BaseHTTPRequestHandler):
             password, PANEL_PASSWORD
         )
 
+    def _cookie_authorized(self) -> bool:
+        if not tunnel_enabled():
+            return False
+        token = public_token()
+        if not token:
+            return False
+        cookie_header = self.headers.get("Cookie", "")
+        for part in cookie_header.split(";"):
+            name, sep, value = part.strip().partition("=")
+            if sep and name == TOKEN_COOKIE and hmac.compare_digest(value.strip(), token):
+                return True
+        return False
+
+    def _authorized(self) -> bool:
+        if self._basic_authorized():
+            return True
+        if self._cookie_authorized():
+            return True
+        if not PANEL_PASSWORD and not self._is_tunnel_request():
+            return True
+        return False
+
     def _require_auth(self) -> bool:
         if self._authorized():
             return True
+        if not PANEL_PASSWORD and self._is_tunnel_request():
+            body = (
+                "<!doctype html><html lang=\"pl\"><meta charset=\"utf-8\">"
+                "<title>streamhost — brak tokenu</title>"
+                "<body style=\"font-family:monospace;background:#0a0a0b;color:#ececee;padding:32px;line-height:1.6\">"
+                "<h2 style=\"color:#fab283\">Ten link wymaga tokenu dostępu</h2>"
+                "<p>Otwórz pełny adres panelu z parametrem <code>?token=…</code> "
+                "(skopiuj go z panelu na hoście albo z <code>docker logs streamhost</code>).</p>"
+                "</body></html>"
+            ).encode("utf-8")
+            self._send_bytes(403, "text/html; charset=utf-8", body)
+            return False
         body = json.dumps({"ok": False, "error": "Wymagane uwierzytelnienie."}).encode("utf-8")
         self.send_response(401)
         self.send_header("WWW-Authenticate", 'Basic realm="streamhost", charset="UTF-8"')
@@ -751,6 +1297,32 @@ class PanelHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
         return False
+
+    def _maybe_token_login(self) -> bool:
+        """Zamienia ?token=... na cookie sesji i przekierowuje bez tokenu w URL."""
+        if not tunnel_enabled():
+            return False
+        parsed = urllib.parse.urlsplit(self.path)
+        query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+        supplied = (query.get("token") or [""])[0]
+        if not supplied:
+            return False
+        expected = public_token()
+        if not expected or not hmac.compare_digest(supplied, expected):
+            return False
+        remaining = [(k, v) for k, vs in query.items() if k != "token" for v in vs]
+        new_query = urllib.parse.urlencode(remaining)
+        location = parsed.path or "/"
+        if new_query:
+            location += "?" + new_query
+        cookie = f"{TOKEN_COOKIE}={expected}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000"
+        self.send_response(302)
+        self.send_header("Set-Cookie", cookie)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self._security_headers()
+        self.end_headers()
+        return True
 
     def _read_json(self) -> tuple[int, dict | None, str]:
         raw_length = self.headers.get("Content-Length", "0")
@@ -770,10 +1342,13 @@ class PanelHandler(BaseHTTPRequestHandler):
         return 200, data, ""
 
     def do_GET(self) -> None:  # noqa: N802
-        path = self.path.split("?", 1)[0]
+        parsed = urllib.parse.urlsplit(self.path)
+        path = parsed.path
         # healthcheck Dockera nie może wymagać hasła panelu
         if path == "/api/health":
             self._send_json(200, {"ok": True})
+            return
+        if self._maybe_token_login():
             return
         if not self._require_auth():
             return
@@ -803,13 +1378,30 @@ class PanelHandler(BaseHTTPRequestHandler):
                 sys.stdout.write(f"[panel] błąd statusu: {exc}\n")
                 self._send_json(500, {"ok": False, "error": "Nie udało się zebrać statusu."})
             return
+        if path == "/api/logs":
+            query = urllib.parse.parse_qs(parsed.query)
+            source = (query.get("source") or ["docker"])[0]
+            try:
+                limit = int((query.get("lines") or ["200"])[0])
+            except ValueError:
+                limit = 200
+            code, payload = logs_payload(source, limit)
+            self._send_json(code, payload)
+            return
         self._send_json(404, {"ok": False, "error": "Nie znaleziono."})
 
     def do_POST(self) -> None:  # noqa: N802
         if not self._require_auth():
             return
-        path = self.path.split("?", 1)[0]
-        if path not in ("/api/tailscale/up", "/api/pair", "/api/apps/install"):
+        path = urllib.parse.urlsplit(self.path).path
+        allowed = (
+            "/api/tailscale/up",
+            "/api/pair",
+            "/api/pair/cancel",
+            "/api/apps/install",
+            "/api/tunnel/restart",
+        )
+        if path not in allowed:
             self._send_json(404, {"ok": False, "error": "Nie znaleziono."})
             return
         status_code, body, error = self._read_json()
@@ -841,15 +1433,30 @@ class PanelHandler(BaseHTTPRequestHandler):
 
         if path == "/api/pair":
             pin = str(body.get("pin") or "").strip()
-            name = str(body.get("name") or "").strip()
-            name = re.sub(r"[\x00-\x1f\x7f]", "", name)[:48] or "klient"
+            name = clean_client_name(str(body.get("name") or ""))
+            pairing_id = str(body.get("pairing_id") or "").strip()
             if not PIN_RE.match(pin):
                 self._send_json(
                     400,
                     {"ok": False, "message": "PIN musi mieć dokładnie 4 cyfry."},
                 )
                 return
-            result = pair_client(pin, name)
+            if pairing_id and not PAIRING_ID_RE.match(pairing_id):
+                self._send_json(
+                    400,
+                    {"ok": False, "message": "Nieprawidłowy pairing_id."},
+                )
+                return
+            result = pair_client(pin, name, pairing_id)
+            self._send_json(200, result)
+            return
+
+        if path == "/api/pair/cancel":
+            pairing_id = str(body.get("pairing_id") or "").strip()
+            if not PAIRING_ID_RE.match(pairing_id):
+                self._send_json(400, {"ok": False, "message": "Nieprawidłowy pairing_id."})
+                return
+            result = cancel_pairing(pairing_id)
             self._send_json(200, result)
             return
 
@@ -857,6 +1464,11 @@ class PanelHandler(BaseHTTPRequestHandler):
             app = str(body.get("app") or "").strip().lower()
             code, result = start_app_install(app)
             self._send_json(code, result)
+            return
+
+        if path == "/api/tunnel/restart":
+            result = start_tunnel(force=True)
+            self._send_json(200 if result.get("ok") else 503, result)
             return
 
 
@@ -875,6 +1487,16 @@ def main() -> int:
         f"[panel] streamhost panel na http://{PANEL_LISTEN}:{PANEL_PORT} ({auth})",
         flush=True,
     )
+    if tunnel_enabled():
+        if tunnel_binary_path():
+            print("[panel] uruchamiam tymczasowy publiczny URL (cloudflared quick tunnel)", flush=True)
+            result = start_tunnel()
+            if not result.get("ok"):
+                print(f"[panel] uwaga: tunel: {result.get('error')}", flush=True)
+        else:
+            print("[panel] uwaga: brak cloudflared — tunel publiczny niedostępny", flush=True)
+    else:
+        print("[panel] tunel publiczny wyłączony (STREAMHOST_TUNNEL=0)", flush=True)
     try:
         server.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:
